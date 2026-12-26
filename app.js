@@ -12,6 +12,7 @@ function parse(s){
 }
 let hash = '';
 try { hash = decodeURIComponent((location.hash.match(/(?:^#|&)c=([^&]*)/) || [])[1] || ''); } catch {}
+try { Object.keys(localStorage).filter(k => k.startsWith('v:')).forEach(k => localStorage.removeItem(k)); } catch {}   // lists saved by the first version
 let channels = parse(hash);
 if (channels.length) store.set('channels', hash);
 else channels = parse(store.get('channels') || DEFAULTS);
@@ -40,32 +41,44 @@ function draw(){
 }
 
 async function details(id){
-  try {
-    const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v='+id), { signal: AbortSignal.timeout(4000) });
+  try {   // asking for it as a Short also tells us its shape: real Shorts are taller than wide
+    const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/shorts/'+id), { signal: AbortSignal.timeout(4000) });
     if (r.status===401 || r.status===403 || r.status===404) return null;   // private or can't be embedded
-    return { id, title: (await r.json()).title };
+    const v = await r.json();
+    return v.height > v.width ? null : { id, title: v.title, by: v.author_url };
   } catch { return { id, title: 'Video' }; }
 }
-async function idsFor(listId, mine){
-  for (let i=0;i<60;i++){
+let lastList = '';
+async function idsFor(listId, mine, tries = 60){
+  // The player can report the new list's id while still holding the previous list, so wait for the contents to change
+  const before = lastList===listId ? '' : (player.getPlaylist() || []).join();
+  for (let i=0;i<tries;i++){
     if (i%15===0) player.cuePlaylist({ listType:'playlist', list:listId });   // ask again if YouTube hasn't answered in 3s
     await wait(200);
     if (mine !== job) return null;
-    if (player.getPlaylistId && player.getPlaylistId()===listId) { const p = player.getPlaylist(); if (p && p.length) return p; }
+    const p = player.getPlaylistId()===listId && player.getPlaylist();
+    if (p && p.length && p.join()!==before) { lastList = listId; return p; }
   }
   return [];
 }
+async function videosFor(c, mine){
+  const channel = c.id.startsWith('UC'), rest = c.id.slice(2);
+  // UULF is a channel's full-length videos; UU is everything, used only if that comes back empty
+  let ids = await idsFor(channel ? 'UULF'+rest : c.id, mine, channel ? 30 : 60);
+  if (ids && !ids.length && channel) ids = await idsFor('UU'+rest, mine);
+  if (!ids) return null;
+  const got = [];
+  for (let i=0; i<Math.min(ids.length,48) && got.length<MAX; i+=MAX) got.push(...(await Promise.all(ids.slice(i,i+MAX).map(details))).filter(Boolean));
+  return got.slice(0,MAX);
+}
 async function load(i){
-  const mine = ++job, c = channels[i], key = 'v:'+c.id, old = store.get(key);
+  const mine = ++job, c = channels[i], key = 'v2:'+c.id, old = store.get(key);
   chan = i; videos = old ? old.v : []; loaded = false; draw();
   if (old && Date.now()-old.t < FRESH) { loaded = true; return note('Swipe to move · pinch to choose'); }
   note('Loading '+c.name+'…');
   while (!ready) { await wait(100); if (mine!==job) return; }
-  // A channel's uploads playlist has the same id with UU in place of UC
-  const ids = await idsFor(c.id.startsWith('UC') ? 'UU'+c.id.slice(2) : c.id, mine);
-  if (!ids || mine!==job) return;
-  const got = (await Promise.all(ids.slice(0,MAX).map(details))).filter(Boolean);
-  if (mine!==job) return;
+  const got = await videosFor(c, mine);
+  if (!got || mine!==job) return;
   if (got.length) { videos = got; store.set(key,{t:Date.now(),v:got}); if (row>=got.length) row = got.length-1; }
   loaded = true; draw();
   note(videos.length ? 'Swipe to move · pinch to choose' : 'Couldn’t load '+c.name+'. Pinch its name to try again.');
