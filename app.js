@@ -41,14 +41,14 @@ function draw(){
 
 async function details(id){
   try {
-    const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v='+id));
+    const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v='+id), { signal: AbortSignal.timeout(4000) });
     if (r.status===401 || r.status===403 || r.status===404) return null;   // private or can't be embedded
     return { id, title: (await r.json()).title };
   } catch { return { id, title: 'Video' }; }
 }
 async function idsFor(listId, mine){
-  player.cuePlaylist({ listType:'playlist', list:listId });
-  for (let i=0;i<25;i++){
+  for (let i=0;i<60;i++){
+    if (i%15===0) player.cuePlaylist({ listType:'playlist', list:listId });   // ask again if YouTube hasn't answered in 3s
     await wait(200);
     if (mine !== job) return null;
     if (player.getPlaylistId && player.getPlaylistId()===listId) { const p = player.getPlaylist(); if (p && p.length) return p; }
@@ -76,6 +76,7 @@ function open(i){
   playing = i; if (!watching) history.pushState({w:1},'');
   watching = true; document.body.classList.add('watching');
   $('title').textContent = videos[i].title; $('state').textContent = 'Starting…'; $('fill').style.width = 0; $('time').textContent = '';
+  fit(); peek();
   player.loadVideoById(videos[i].id);
 }
 function close(){
@@ -89,6 +90,21 @@ function choose(){
   if (row<0) { load(chip); return; }
   if (ready && videos[row]) open(row);
 }
+// Picture size: whole video, medium, or filling the display (the sides get cut off)
+const SIZES = ['Whole video','Medium','Full screen'];
+let size = store.get('size'); if (![0,1,2].includes(size)) size = 2;
+function fit(){
+  const W = $('watch').clientWidth, H = $('watch').clientHeight, full = Math.max(1, H*16/9/W);
+  $('frame').style.width = Math.round(W*[1, (1+full)/2, full][size]) + 'px';
+}
+addEventListener('resize', fit);
+function peek(){                          // show the title and progress, then clear them away while playing
+  const on = player.getPlayerState();
+  $('info').classList.remove('hide');
+  $('help').textContent = on===2 ? 'Pinch: play · ← → skip 10s · ↑ ↓ picture size' : 'Pinch: pause · ← → skip 10s · ↑ ↓ volume';
+  clearTimeout(peek.t);
+  peek.t = setTimeout(() => { if (player.getPlayerState()===1) $('info').classList.add('hide'); }, 2500);
+}
 function toggle(){ player.getPlayerState()===1 ? player.pauseVideo() : player.playVideo(); }
 function flash(t){ $('state').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(status, 1200); }
 function status(){ $('state').textContent = ({1:'Playing',2:'Paused',3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
@@ -96,9 +112,12 @@ function status(){ $('state').textContent = ({1:'Playing',2:'Paused',3:'Loading�
 function act(k){
   if (watching) {
     if (!ready) return;
+    const paused = player.getPlayerState()===2;
     if (k==='Enter') toggle();
     if (k==='ArrowLeft' || k==='ArrowRight') { const d = k==='ArrowLeft'?-10:10; player.seekTo(Math.max(0,player.getCurrentTime()+d),true); flash((d>0?'+':'−')+'10 seconds'); }
-    if (k==='ArrowUp' || k==='ArrowDown') { player.unMute(); const v = Math.max(0,Math.min(100,player.getVolume()+(k==='ArrowUp'?10:-10))); player.setVolume(v); flash('Volume '+v+'%'); }
+    if (paused && (k==='ArrowUp' || k==='ArrowDown')) { size = Math.max(0,Math.min(2,size+(k==='ArrowUp'?1:-1))); store.set('size',size); fit(); flash(SIZES[size]); }
+    else if (k==='ArrowUp' || k==='ArrowDown') { player.unMute(); const v = Math.max(0,Math.min(100,player.getVolume()+(k==='ArrowUp'?10:-10))); player.setVolume(v); flash('Volume '+v+'%'); }
+    peek();
     return;
   }
   if (k==='Enter') return choose();
@@ -150,8 +169,8 @@ window.onYouTubeIframeAPIReady = () => {
     playerVars:{ controls:0, disablekb:1, playsinline:1, rel:0, fs:0, origin:location.origin },
     events:{
       onReady(){ ready = true; player.getIframe().tabIndex = -1; },
-      onStateChange(e){ if (!watching) return; status(); if (e.data===0 && playing+1<videos.length) open(playing+1); },
-      onError(e){ if (watching) $('state').textContent = 'This video can’t play here ('+e.data+'). Go back and pick another.'; }
+      onStateChange(e){ if (!watching) return; status(); peek(); if (e.data===0 && playing+1<videos.length) open(playing+1); },
+      onError(e){ if (!watching) return; $('info').classList.remove('hide'); clearTimeout(peek.t); $('state').textContent = 'This video can’t play here ('+e.data+'). Go back and pick another.'; }
     }
   });
 };
