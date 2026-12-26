@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Glasses Tube",
+  "description": "Watch your channels with swipes and pinches.",
+  "appearance": {
+    "theme_color": "#0E7490",
+    "icon": { "src": "../icon.svg", "type": "monochrome" },
+    "icon_background": { "colors": ["#0E7490", "#1E3A8A"] }
+  }
+}

@@ -159,3 +159,4 @@ draw(); load(0);
 const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api';
 s.onerror = () => note('Couldn’t reach YouTube. Check the connection.');
 document.head.append(s);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
