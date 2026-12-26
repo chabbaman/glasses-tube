@@ -1,0 +1,161 @@
+'use strict';
+// Channels come from the address: #c=Name~UCxxxx,Name~PLxxxx  (kept out of this public code)
+const $ = id => document.getElementById(id);
+const DEFAULTS = 'NASA~UCLA_DiR1FfKNvjuUpBHmylQ,Veritasium~UCHnyfMqiRRG1u-2MsSQLbXA,MrBeast~UCX6OQ3DkcsbYNE6H8uQQuVA';
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+function parse(s){
+  return s.split(',').map(x => { const i = x.lastIndexOf('~'); return { name: x.slice(0,i), id: x.slice(i+1) }; })
+    .filter(c => c.name && /^[\w-]{10,60}$/.test(c.id));
+}
+let hash = '';
+try { hash = decodeURIComponent((location.hash.match(/(?:^#|&)c=([^&]*)/) || [])[1] || ''); } catch {}
+let channels = parse(hash);
+if (channels.length) store.set('channels', hash);
+else channels = parse(store.get('channels') || DEFAULTS);
+
+const MAX = 12, FRESH = 30*60*1000;
+let player, ready = false, chan = 0, videos = [], row = -1, chip = 0, watching = false, playing = -1, job = 0, loaded = false;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const note = t => { $('note').textContent = t; };
+
+function draw(){
+  $('chips').replaceChildren(...channels.map((c,i) => {
+    const b = document.createElement('button');
+    b.className = 'chip' + (i===chan?' on':'') + (row<0&&i===chip?' sel':'');
+    b.textContent = c.name; b.onclick = () => { row=-1; chip=i; choose(); };
+    return b;
+  }));
+  $('list').replaceChildren(...videos.map((v,i) => {
+    const b = document.createElement('button'), im = new Image(), s = document.createElement('span');
+    b.className = 'vid' + (i===row?' sel':'');
+    im.src = `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`; im.alt = '';
+    s.textContent = v.title; b.append(im,s); b.onclick = () => { row=i; choose(); };
+    return b;
+  }));
+  const el = document.querySelector('.sel');
+  if (el) { el.scrollIntoView({block:'nearest',inline:'nearest'}); el.focus({preventScroll:true}); }
+}
+
+async function details(id){
+  try {
+    const r = await fetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v='+id));
+    if (r.status===401 || r.status===403 || r.status===404) return null;   // private or can't be embedded
+    return { id, title: (await r.json()).title };
+  } catch { return { id, title: 'Video' }; }
+}
+async function idsFor(listId, mine){
+  player.cuePlaylist({ listType:'playlist', list:listId });
+  for (let i=0;i<25;i++){
+    await wait(200);
+    if (mine !== job) return null;
+    if (player.getPlaylistId && player.getPlaylistId()===listId) { const p = player.getPlaylist(); if (p && p.length) return p; }
+  }
+  return [];
+}
+async function load(i){
+  const mine = ++job, c = channels[i], key = 'v:'+c.id, old = store.get(key);
+  chan = i; videos = old ? old.v : []; loaded = false; draw();
+  if (old && Date.now()-old.t < FRESH) { loaded = true; return note('Swipe to move · pinch to choose'); }
+  note('Loading '+c.name+'…');
+  while (!ready) { await wait(100); if (mine!==job) return; }
+  // A channel's uploads playlist has the same id with UU in place of UC
+  const ids = await idsFor(c.id.startsWith('UC') ? 'UU'+c.id.slice(2) : c.id, mine);
+  if (!ids || mine!==job) return;
+  const got = (await Promise.all(ids.slice(0,MAX).map(details))).filter(Boolean);
+  if (mine!==job) return;
+  if (got.length) { videos = got; store.set(key,{t:Date.now(),v:got}); if (row>=got.length) row = got.length-1; }
+  loaded = true; draw();
+  note(videos.length ? 'Swipe to move · pinch to choose' : 'Couldn’t load '+c.name+'. Pinch its name to try again.');
+}
+
+function open(i){
+  job++;                                   // stop any list still loading in this player
+  playing = i; if (!watching) history.pushState({w:1},'');
+  watching = true; document.body.classList.add('watching');
+  $('title').textContent = videos[i].title; $('state').textContent = 'Starting…'; $('fill').style.width = 0; $('time').textContent = '';
+  player.loadVideoById(videos[i].id);
+}
+function close(){
+  watching = false; document.body.classList.remove('watching');
+  if (ready) player.stopVideo();
+  row = playing; draw(); if (!loaded) load(chan);
+}
+addEventListener('popstate', () => { if (watching) close(); });
+
+function choose(){
+  if (row<0) { load(chip); return; }
+  if (ready && videos[row]) open(row);
+}
+function toggle(){ player.getPlayerState()===1 ? player.pauseVideo() : player.playVideo(); }
+function flash(t){ $('state').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(status, 1200); }
+function status(){ $('state').textContent = ({1:'Playing',2:'Paused',3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
+
+function act(k){
+  if (watching) {
+    if (!ready) return;
+    if (k==='Enter') toggle();
+    if (k==='ArrowLeft' || k==='ArrowRight') { const d = k==='ArrowLeft'?-10:10; player.seekTo(Math.max(0,player.getCurrentTime()+d),true); flash((d>0?'+':'−')+'10 seconds'); }
+    if (k==='ArrowUp' || k==='ArrowDown') { player.unMute(); const v = Math.max(0,Math.min(100,player.getVolume()+(k==='ArrowUp'?10:-10))); player.setVolume(v); flash('Volume '+v+'%'); }
+    return;
+  }
+  if (k==='Enter') return choose();
+  if (row<0) {
+    if (k==='ArrowRight') chip = Math.min(channels.length-1,chip+1);
+    if (k==='ArrowLeft') chip = Math.max(0,chip-1);
+    if (k==='ArrowDown' && videos.length) row = 0;
+  } else {
+    if (k==='ArrowDown') row = Math.min(videos.length-1,row+1);
+    if (k==='ArrowUp') { row--; if (row<0) chip = chan; }
+    if (k==='ArrowLeft' || k==='ArrowRight') { row = -1; chip = Math.max(0,Math.min(channels.length-1,chan+(k==='ArrowRight'?1:-1))); }
+  }
+  draw();
+}
+const KEYS = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter'];
+addEventListener('keydown', e => {
+  if (e.key==='Escape' && watching) return history.back();   // desktop stand-in for the back gesture
+  if (!KEYS.includes(e.key)) return;
+  e.preventDefault(); if (e.repeat && e.key==='Enter') return;
+  act(e.key);
+}, true);
+// Fallbacks in case swipes arrive as scrolling or touch instead of arrow keys
+let lastWheel = 0;
+addEventListener('wheel', e => {
+  if (Date.now()-lastWheel<250) return; lastWheel = Date.now();
+  act(Math.abs(e.deltaX)>Math.abs(e.deltaY) ? (e.deltaX>0?'ArrowRight':'ArrowLeft') : (e.deltaY>0?'ArrowDown':'ArrowUp'));
+}, {passive:true});
+let touch;
+addEventListener('touchstart', e => { touch = e.touches[0]; }, {passive:true});
+addEventListener('touchend', e => {
+  const t = e.changedTouches[0]; if (!touch) return;
+  const x = t.clientX-touch.clientX, y = t.clientY-touch.clientY; touch = null;
+  if (Math.max(Math.abs(x),Math.abs(y))<30) return;
+  act(Math.abs(x)>Math.abs(y) ? (x>0?'ArrowRight':'ArrowLeft') : (y>0?'ArrowDown':'ArrowUp'));
+}, {passive:true});
+$('watch').addEventListener('click', () => { if (watching && ready) toggle(); });
+
+// Keep keys coming to this page, never into YouTube's frame
+setInterval(() => {
+  if (document.activeElement && document.activeElement.tagName==='IFRAME') { document.activeElement.blur(); window.focus(); }
+  if (!watching || !ready || !player.getDuration) return;
+  const d = player.getDuration()||0, t = player.getCurrentTime()||0, f = s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+  $('fill').style.width = d ? (100*t/d)+'%' : 0; $('time').textContent = d ? f(t)+' / '+f(d) : '';
+}, 500);
+
+window.onYouTubeIframeAPIReady = () => {
+  player = new YT.Player('player', {
+    width:'100%', height:'100%',
+    playerVars:{ controls:0, disablekb:1, playsinline:1, rel:0, fs:0, origin:location.origin },
+    events:{
+      onReady(){ ready = true; player.getIframe().tabIndex = -1; },
+      onStateChange(e){ if (!watching) return; status(); if (e.data===0 && playing+1<videos.length) open(playing+1); },
+      onError(e){ if (watching) $('state').textContent = 'This video can’t play here ('+e.data+'). Go back and pick another.'; }
+    }
+  });
+};
+draw(); load(0);
+const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api';
+s.onerror = () => note('Couldn’t reach YouTube. Check the connection.');
+document.head.append(s);

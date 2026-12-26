@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Glasses Tube</title>
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;color:#fff;font:500 22px/1.3 system-ui,sans-serif;overflow:hidden}
+body{width:100vw;max-width:600px;margin:0 auto;position:relative}
+button{font:inherit;color:inherit;background:none;border:0;text-align:left;outline:none}
+#home{position:absolute;inset:0;background:#000;display:flex;flex-direction:column;padding:14px;z-index:2}
+#watch{position:absolute;inset:0;z-index:1}
+body.watching #home{visibility:hidden}
+#chips{display:flex;gap:10px;overflow:hidden;padding:4px;flex:none}
+.chip{flex:none;padding:10px 18px;border-radius:24px;border:3px solid #555}
+.chip.on{background:#fff;color:#000;border-color:#fff}
+#list{flex:1;overflow:hidden;margin-top:10px;padding:4px}
+.vid{display:flex;gap:14px;width:100%;align-items:center;padding:8px;border-radius:16px;border:4px solid transparent;margin-bottom:6px}
+.vid img{width:208px;height:117px;object-fit:cover;border-radius:10px;background:#222;flex:none}
+.vid span{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.sel{border-color:#35d6ff!important;box-shadow:0 0 0 2px #35d6ff}
+.vid.sel{background:#0b2a33}
+#note{color:#bbb;font-size:18px;padding-top:8px;flex:none;min-height:32px}
+#frame{width:100%;aspect-ratio:16/9;pointer-events:none;background:#000}
+#frame iframe{width:100%;height:100%;border:0;display:block}
+#info{padding:16px}
+#title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#bar{height:8px;background:#444;border-radius:4px;margin:14px 0 8px}
+#fill{height:100%;width:0;background:#35d6ff;border-radius:4px}
+#row{display:flex;justify-content:space-between;font-size:20px}
+#help{color:#bbb;font-size:18px;margin-top:12px}
+</style>
+</head>
+<body>
+<main id="home"><div id="chips"></div><div id="list"></div><div id="note">Loading…</div></main>
+<section id="watch">
+  <div id="frame"><div id="player"></div></div>
+  <div id="info"><div id="title"></div><div id="bar"><div id="fill"></div></div>
+  <div id="row"><span id="state"></span><span id="time"></span></div>
+  <div id="help">Pinch: play or pause · ← → skip 10s · ↑ ↓ volume</div></div>
+</section>
+<script src="app.js"></script>
+</body>
+</html>
