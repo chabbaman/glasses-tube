@@ -89,7 +89,7 @@ function open(i){
   playing = i; if (!watching) history.pushState({w:1},'');
   watching = true; document.body.classList.add('watching');
   $('title').textContent = videos[i].title; $('state').textContent = 'Starting…'; $('fill').style.width = 0; $('time').textContent = '';
-  fit(); peek();
+  blocked = false; pickSize(); fit(); peek();
   player.loadVideoById(videos[i].id);
 }
 function close(){
@@ -103,24 +103,35 @@ function choose(){
   if (row<0) { load(chip); return; }
   if (ready && videos[row]) open(row);
 }
-// Picture size: whole video, medium, or filling the display (the sides get cut off)
-const SIZES = ['Whole video','Medium','Full screen'];
-let size = store.get('size'); if (![0,1,2].includes(size)) size = 2;
+// Picture size: whole video, medium, filling the display (sides cut off), or guitar tabs
+const SIZES = ['Whole video','Medium','Full screen','Tabs'];
+let size = 2;
+const isTab = () => playing>=0 && videos[playing] && /\bTABS?\b/i.test(videos[playing].title);
+const sizeKey = () => isTab() ? 'tabSize' : 'size';           // tab videos remember their own size
+function pickSize(){ const s = store.get(sizeKey()); size = [0,1,2,3].includes(s) ? s : (isTab() ? 3 : 2); }
+// Tabs run along the bottom of a 1280x720 picture and end at x=1100, where the chord box starts.
+// Keep every note: fit that full width, and stretch the height so the numbers are easier to read.
+const TAB_WIDTH = 1100, TAB_STRETCH = 1.7;
 function fit(){
-  const W = $('watch').clientWidth, H = $('watch').clientHeight, full = Math.max(1, H*16/9/W);
-  $('frame').style.width = Math.round(W*[1, (1+full)/2, full][size]) + 'px';
+  const W = $('watch').clientWidth, H = $('watch').clientHeight, full = Math.max(1, H*16/9/W), f = $('frame').style;
+  document.body.classList.toggle('tabs', size===3);
+  if (size<3) { f.cssText = 'width:' + Math.round(W*[1, (1+full)/2, full][size]) + 'px'; return; }
+  const x = W/TAB_WIDTH, y = x*TAB_STRETCH;       // a full 1280-wide player also gets YouTube's sharper 720p picture
+  f.cssText = `width:1280px;left:0;top:${H-720*y}px;transform-origin:0 0;transform:scale(${x},${y})`;
 }
 addEventListener('resize', fit);
 function peek(){                          // show the title and progress, then clear them away while playing
   const on = player.getPlayerState();
   $('info').classList.remove('hide');
+  document.body.classList.toggle('paused', on===2);
   $('help').textContent = on===2 ? 'Pinch: play · ← → skip 10s · ↑ ↓ picture size' : 'Pinch: pause · ← → skip 10s · ↑ ↓ volume';
   clearTimeout(peek.t);
   peek.t = setTimeout(() => { if (player.getPlayerState()===1) $('info').classList.add('hide'); }, 2500);
 }
 function toggle(){ player.getPlayerState()===1 ? player.pauseVideo() : player.playVideo(); }
 function flash(t){ $('state').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(status, 1200); }
-function status(){ $('state').textContent = ({1:'Playing',2:'Paused',3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
+let blocked = false;                     // YouTube refused this video, so keep saying so
+function status(){ if (blocked) { $('state').textContent = 'YouTube won’t play this one here. Go back and pick another.'; return; } $('state').textContent = ({1:'Playing',2:'Paused',3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
 
 function act(k){
   if (watching) {
@@ -128,7 +139,7 @@ function act(k){
     const paused = player.getPlayerState()===2;
     if (k==='Enter') toggle();
     if (k==='ArrowLeft' || k==='ArrowRight') { const d = k==='ArrowLeft'?-10:10; player.seekTo(Math.max(0,player.getCurrentTime()+d),true); flash((d>0?'+':'−')+'10 seconds'); }
-    if (paused && (k==='ArrowUp' || k==='ArrowDown')) { size = Math.max(0,Math.min(2,size+(k==='ArrowUp'?1:-1))); store.set('size',size); fit(); flash(SIZES[size]); }
+    if (paused && (k==='ArrowUp' || k==='ArrowDown')) { size = Math.max(0,Math.min(3,size+(k==='ArrowUp'?1:-1))); store.set(sizeKey(),size); fit(); flash(SIZES[size]); }
     else if (k==='ArrowUp' || k==='ArrowDown') { player.unMute(); const v = Math.max(0,Math.min(100,player.getVolume()+(k==='ArrowUp'?10:-10))); player.setVolume(v); flash('Volume '+v+'%'); }
     peek();
     return;
@@ -183,7 +194,7 @@ window.onYouTubeIframeAPIReady = () => {
     events:{
       onReady(){ ready = true; player.getIframe().tabIndex = -1; },
       onStateChange(e){ if (!watching) return; status(); peek(); if (e.data===0 && playing+1<videos.length) open(playing+1); },
-      onError(e){ if (!watching) return; $('info').classList.remove('hide'); clearTimeout(peek.t); $('state').textContent = 'This video can’t play here ('+e.data+'). Go back and pick another.'; }
+      onError(e){ if (!watching) return; blocked = true; $('info').classList.remove('hide'); clearTimeout(peek.t); status(); }
     }
   });
 };
