@@ -70,9 +70,9 @@ function paint(k){
   const { c, box } = k, top = el('div','','top'), words = el('div'), im = c.thumb && /^data:image\//.test(c.thumb) ? new Image() : el('div','','none');
   if (im.tagName==='IMG') { im.src = c.thumb; im.alt = ''; }
   words.append(el('b', new Date(c.id).toLocaleString([], { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' })), el('p', c.title), el('p', length(c.ms) + ' · ' + Math.max(1, Math.round(c.bytes/1e6)) + ' MB'));
-  top.append(im, words); box.replaceChildren(top);
+  if (im.tagName==='IMG' || k.state!=='here') top.append(im); top.append(words); box.replaceChildren(top);
   if (k.state==='here') {
-    const v = el('video'); v.src = k.url; v.controls = v.playsInline = true; v.preload = 'metadata'; if (c.thumb) v.poster = c.thumb;
+    const v = el('video'); v.src = k.url + '#t=0.1'; v.controls = v.playsInline = true; v.preload = 'metadata'; if (c.thumb) v.poster = c.thumb;
     const b = el('button', touch ? 'Save video' : 'Download again'); b.onclick = () => keep(k);
     const x = el('button', 'Remove from this page', 'quiet');
     x.onclick = async () => { if (x.textContent!=='Tap again to remove') { x.textContent = 'Tap again to remove'; return; } await store('readwrite', s => { s.delete(k.id); }).catch(() => {}); URL.revokeObjectURL(k.url); k.state = 'there'; k.asked = false; k.file = null; glassIds.has(k.id) ? paint(k) : (k.box.remove(), cards.delete(k.id)); };
@@ -133,7 +133,7 @@ function receive(conn){
   conn.on('close', () => { if (c) { undo(); c = null; parts = []; busy = false; say('That clip was interrupted. It will try again when your glasses are free.'); } });
 }
 // This device as the microphone, sent live to the glasses
-let mic = null, near = new Set(), lock = null;
+let mic = null, out = null, near = new Set(), lock = null;
 const micsay = () => { $('micsay').textContent = !mic ? '' : [...near].some(c => c.call) ? 'Connected. Your glasses will record this sound.' : 'Mic is on. Open Glasses Tube on your glasses to connect.'; };
 function glasses(c){
   c.on('data', async d => { try { const { msg } = await Link.unseal(key, d); if (!msg) return; if (msg.mic==='hello') { near.add(c); say('Connected to your glasses.'); await sendMic(c); } else if (near.has(c)) news(msg); } catch {} });
@@ -141,9 +141,9 @@ function glasses(c){
 }
 async function sendMic(c){
   if (!mic) return micsay();
-  const call = c.call = peer.call(c.peer, mic, { sdpTransform:Live.hifi });
-  for (let i=0; i<50 && !(call.peerConnection.localDescription && Live.print(call.peerConnection.localDescription.sdp)); i++) await new Promise(r => setTimeout(r,100));
-  c.dataChannel.send(await Link.seal(key, 0, { mic:'on', print:Live.print(call.peerConnection.localDescription.sdp) }));
+  const call = c.call = peer.call(c.peer, out, { sdpTransform:Mic.hifi });
+  for (let i=0; i<50 && !(call.peerConnection.localDescription && Mic.print(call.peerConnection.localDescription.sdp)); i++) await new Promise(r => setTimeout(r,100));
+  c.dataChannel.send(await Link.seal(key, 0, { mic:'on', print:Mic.print(call.peerConnection.localDescription.sdp) }));
   for (const s of call.peerConnection.getSenders()) { try { const p = s.getParameters(); p.encodings[0].maxBitrate = 256000; await s.setParameters(p); } catch {} }
   call.on('close', () => { if (c.call===call) c.call = null; micsay(); });
   micsay();
@@ -160,7 +160,11 @@ $('micb').onclick = async () => {
   catch (e) { $('micsay').textContent = e.name==='NotAllowedError' ? 'Allow the microphone for this page, then try again.' : 'Couldn’t start the microphone.'; return; }
   mic.getTracks()[0].addEventListener('ended', micOff);
   $('micb').textContent = 'Stop the mic'; $('meter').hidden = false; awake();
-  const ctx = new AudioContext(), an = ctx.createAnalyser(), buf = new Float32Array(an.fftSize); ctx.createMediaStreamSource(mic).connect(an); ctx.resume();
+  const ctx = new AudioContext(), an = ctx.createAnalyser(), buf = new Float32Array(an.fftSize); ctx.resume();
+  // Cut rumble, turn it up, and stop loud strums from crackling. Done here so the glasses don't spend battery on it.
+  const from = ctx.createMediaStreamSource(mic), low = ctx.createBiquadFilter(), gain = ctx.createGain(), lim = ctx.createDynamicsCompressor(), to = ctx.createMediaStreamDestination();
+  low.type = 'highpass'; low.frequency.value = 60; gain.gain.value = 2; lim.threshold.value = -8; lim.knee.value = 4; lim.ratio.value = 20; lim.attack.value = .003; lim.release.value = .2;
+  from.connect(low).connect(gain).connect(lim).connect(to); lim.connect(an); out = to.stream;
   (function meter(){ if (!mic) return ctx.close(); an.getFloatTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v)); $('level').style.width = Math.max(0, Math.min(100, 100+20*Math.log10(m+1e-5)*1.8)) + '%'; requestAnimationFrame(meter); })();
   for (const c of near) sendMic(c).catch(() => {});
   micsay();

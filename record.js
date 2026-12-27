@@ -74,7 +74,7 @@ const Rec = (() => {
     try {
       const way = WAYS[n]; s = await camera(way, outside);
       if (document.hidden) throw new DOMException('', 'AbortError');
-      const out = outside ? await louder(s, outside.clone(), 2) : await louder(s, s.getAudioTracks()[0], 5); if (document.hidden) throw new DOMException('', 'AbortError');
+      const out = outside ? new MediaStream([...s.getVideoTracks(), outside.clone()]) : await louder(s, s.getAudioTracks()[0], 5); if (document.hidden) throw new DOMException('', 'AbortError');
       const c = clip = { id:Date.now(), title, sound:outside ? 'Phone or Mac mic' : heard(s), type:'', parts:0, bytes:0, ms:0, sent:false };
       await update(c);
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});

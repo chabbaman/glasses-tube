@@ -1,7 +1,7 @@
 'use strict';
 // Keeps the save page's clip list up to date, and sends it the clips it asks for
 const Share = (() => {
-  let want = [], told = new Map(), timer, tries = 0, current = 0, rest = 0;
+  let want = [], told = new Map(), timer, tries = 0, current = 0, rest = 0, beat = 0;
   const news = () => { clearTimeout(timer); timer = setTimeout(tellAll, 300); };
   async function tellAll(){
     if (!Mic.linked) return;
@@ -12,12 +12,12 @@ const Share = (() => {
       told.set(c.id, sum); Mic.tell({ clip:{ id:c.id, title:c.title, ms:c.ms, bytes:c.bytes, sent:c.sent, thumb:c.thumb || '' } });
     }
     Mic.tell({ clips:all.map(c => c.id), rec:Rec.on });
-    const bare = all.find(c => !c.thumb && !c.nothumb);           // a picture for the newest clip without one
-    if (bare && !Rec.on) { const t = await Gallery.picture(bare).catch(() => ''); if (t) bare.thumb = t; else bare.nothumb = true; await Rec.update(bare).catch(() => {}); }
   }
   // Sending uses the same Wi-Fi as the video, so unless you tapped "Get it now" it waits until nothing is playing
   const free = now => !Rec.on && !Rec.starting && !document.hidden && (now || !((watching && [1,3,-1].includes(player.getPlayerState())) || (Gallery.on && !document.getElementById('clip').paused)));
   async function pump(){
+    if (!want.length) { clearInterval(beat); beat = 0; return; }        // nothing to send, so no timer running
+    if (!beat) beat = setInterval(pump, 1000);
     if (sending || current || Date.now()<rest || !Mic.linked) return;
     const w = want.find(w => free(w.now)); if (!w) return;
     const c = (await Rec.list().catch(() => [])).find(c => c.id===w.id);

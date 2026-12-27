@@ -37,9 +37,6 @@ body.big #frame2{display:block}
 #wait2{display:none;position:absolute;left:0;right:0;background:#000;color:#bbb;padding:40px 20px;text-align:center}
 body.big:not(.row2) #wait2{display:block}
 #frame iframe{width:100%;height:100%;border:0;display:block}
-#mac1,#mac2{display:none;width:100%;height:100%;object-fit:contain}
-body.mac #frame iframe,body.mac #frame2 iframe{display:none}
-body.mac #mac1,body.mac.big #mac2{display:block}
 #info{position:absolute;left:0;right:0;bottom:0;padding:14px 16px;background:#000;transition:opacity .2s}
 #info.hide{opacity:0}
 body.tabs #info{top:0;bottom:auto;padding:4px 12px}
@@ -82,7 +79,7 @@ body.viewing #view{display:block}
 <body>
 <main id="home"><div id="chips"></div><form id="find" hidden><input id="q" type="text" placeholder="Song or artist" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Search songs"></form><div id="list"></div><div id="note">Loading…</div></main>
 <section id="watch">
-  <div id="stage"><div id="frame"><div id="player"></div><video id="mac1" playsinline></video></div><div id="frame2"><div id="player2"></div><video id="mac2" playsinline muted></video></div></div>
+  <div id="stage"><div id="frame"><div id="player"></div></div><div id="frame2"><div id="player2"></div></div></div>
   <div id="wait2">Loading the second row…</div>
   <div id="rec">0:00</div>
   <div id="info"><div id="title"></div><div id="bar"><div id="fill"></div></div>
@@ -96,7 +93,6 @@ body.viewing #view{display:block}
 </section>
 <script src="link.js"></script>
 <script src="mic.js"></script>
-<script src="far.js"></script>
 <script src="record.js"></script>
 <script src="search.js"></script>
 <script src="gallery.js"></script>
