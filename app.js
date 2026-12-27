@@ -81,7 +81,7 @@ async function videosFor(c, mine){
 }
 // Recorded clips: pinch one to send it (and the rest) to the save page, pinch a sent one twice to delete it
 let sending = false, sure = 0;
-const clipName = c => `${c.sent ? '✓ Sent' : 'Not sent'} · ${clock(c.ms/1000)} · ${Math.max(1,Math.round(c.bytes/1e6))} MB · ${c.title}`;
+const clipName = c => `${c.sent ? '✓ Sent' : 'Not sent'} · ${clock(c.ms/1000)} · ${Math.max(1,Math.round(c.bytes/1e6))} MB ${/mp4/.test(c.type)?'MP4':'WebM'} · ${c.title}`;
 async function loadClips(i, say){
   const mine = ++job; chan = i; loaded = false; sure = 0;
   const all = await Rec.list().catch(() => null);
@@ -169,7 +169,7 @@ function peek(){                          // show the title and progress, then c
 }
 function toggle(){ player.getPlayerState()===1 ? player.pauseVideo() : player.playVideo(); }
 let btn = 0;                              // which paused button is picked: play, or record
-let way = store.get('way') || 0, muted = false;   // which way of filming worked last on these glasses
+let way = store.get('way2') || 0, muted = false;   // which way of filming worked last on these glasses
 if (!Rec.WAYS[way]) way = 0;
 const unmute = () => { if (muted) { muted = false; player.unMute(); } };
 async function record(){
@@ -187,8 +187,9 @@ Rec.onstop = (t, lost) => {
   btn = 0; tick(); unmute();
   if (lost) {
     const last = way===Rec.WAYS.length-1, code = `${lost.what}, ${lost.sec}s, try ${lost.way+1}`;
-    if (lost.sec<15) { way = last ? 0 : way+1; store.set('way', way); }
+    if (lost.sec<15) { way = last ? 0 : way+1; store.set('way2', way); }
     t = lost.sec>=15 ? `Glasses stopped the ${lost.what} (${code}). Clip saved.` : last ? `Glasses won’t film during a video (${code}).` : `Glasses stopped the ${lost.what} (${code}). Pinch to try another way.`;
+    if (/^recorder/.test(lost.what) && lost.sec<15) t = `Couldn’t make a video file (${code}).`;
     if (watching) { btn = 1; player.pauseVideo(); peek(); flash(t, 60000); return; }
   }
   if (watching) { peek(); flash(t, 4000); } else if (channels[chan].id==='clips') loadClips(chan, t); else note(t + '. Find it under Clips.'); };
@@ -273,4 +274,8 @@ draw(); load(1);
   s.onload = () => { if (!loaded) note('Loading…'); };
   document.head.append(s);
 })();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const had = navigator.serviceWorker.controller;            // a new version just arrived: switch to it right away unless busy
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !watching && !Rec.on && !sending) location.reload(); });
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}

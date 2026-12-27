@@ -1,7 +1,14 @@
 'use strict';
 // Films with the glasses' camera while the video plays. Only the camera is recorded, never the display.
 const Rec = (() => {
-  const TYPES = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2','video/mp4;codecs=avc1.42E01F,opus','video/mp4','video/webm;codecs=vp8,opus','video/webm'];
+  // Some formats fail on the glasses even though they claim support, so each is tried in turn while the camera stays on
+  const FORMATS = [
+    { type:'video/mp4;codecs=avc1.42E01F,mp4a.40.2', rate:5e6 }, { type:'video/mp4;codecs=avc1.640028,mp4a.40.2', rate:5e6 },
+    { type:'video/webm;codecs=vp8,opus', rate:3e6 }, { type:'video/webm;codecs=vp9,opus', rate:3e6 }, { type:'' },
+    { type:'video/webm;codecs=vp8,opus', rate:15e5, low:true }, { type:'', low:true }, { type:'video/webm;codecs=vp8', rate:15e5, low:true, silent:true }
+  ];
+  const remembered = () => { try { return +localStorage.getItem('format') || 0; } catch { return 0; } };
+  const remember = i => { try { localStorage.setItem('format', i); } catch {} };
   let db, stream, rec, clip, tail = Promise.resolve(), starting = false, stopping = null, lock, problem = '';
 
   // Saved clips live on the glasses in small parts, so a crash loses only the last second or two
@@ -43,33 +50,52 @@ const Rec = (() => {
   const release = s => s && s.getTracks().forEach(t => t.stop());
 
   async function start(title, n = 0){
-    if (starting || rec) return { ok:false, text:'Already recording' };
+    if (starting || stream) return { ok:false, text:'Already recording' };
     starting = true; problem = '';
     let s;
     try {
       const way = WAYS[n]; s = await camera(way);
       if (document.hidden) throw new DOMException('', 'AbortError');
-      const type = TYPES.find(t => MediaRecorder.isTypeSupported(t));
-      const r = new MediaRecorder(s, { ...(type && {mimeType:type}), videoBitsPerSecond:5e6, audioBitsPerSecond:128e3 });
-      const c = clip = { id:Date.now(), title, type:r.mimeType || type || 'video/mp4', parts:0, bytes:0, ms:0, sent:false };
+      const c = clip = { id:Date.now(), title, type:'', parts:0, bytes:0, ms:0, sent:false };
       await update(c);
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-      r.ondataavailable = e => {
-        if (!e.data.size) return;
-        const ms = Date.now()-c.id;
-        tail = tail.then(async () => {
-          if (c.full) return;
-          const buf = await e.data.arrayBuffer(), next = { ...c, parts:c.parts+1, bytes:c.bytes+buf.byteLength, ms };
-          await tx(['clips','parts'],'readwrite', (cs,ps) => { ps.put(buf,[c.id,c.parts]); cs.put(next); });
-          Object.assign(c, next);
-        }).catch(() => { c.full = true; stop('Storage is full, so recording stopped. Send and delete old clips.'); });
-      };
       const lost = what => { if (stream===s) stop('', { what, way:n, sec:Math.round((Date.now()-c.id)/100)/10 }); };
-      r.onerror = e => lost('recorder ' + ((e.error && e.error.name) || 'error'));
       s.getVideoTracks()[0].addEventListener('ended', () => lost('camera'));
       s.getAudioTracks().forEach(t => t.addEventListener('ended', () => { if (n===0) lost('mic'); }));   // later ways keep filming without sound
-      stream = s; rec = r; r.start(1000);
-      navigator.wakeLock && navigator.wakeLock.request('screen').then(l => { rec ? lock = l : l.release(); }).catch(() => {});
+      stream = s;
+      const first = remembered(), order = [...new Set([first, ...FORMATS.keys()])].filter(i => FORMATS[i] && (!FORMATS[i].type || MediaRecorder.isTypeSupported(FORMATS[i].type)));
+      const film = async (k, err) => {                       // k = which format in the list to try
+        if (stream!==s) return;
+        if (k>=order.length) { const v = s.getVideoTracks()[0].getSettings(); return lost(`recorder ${err} ${v.width}x${v.height} ${order.join('')}`); }
+        const f = FORMATS[order[k]]; let r, over = false, began = Date.now(), saved = 0;
+        const fail = e => {
+          if (over || stream!==s) return; over = true; clearTimeout(quiet);
+          if (saved>3) return lost('recorder ' + e);         // it was working, so keep what we have
+          try { if (r && r.state!=='inactive') r.stop(); } catch {}
+          tail = tail.then(() => { c.parts = c.bytes = c.ms = 0; }); film(k+1, e);
+        };
+        const quiet = setTimeout(() => { if (!saved) fail('silent'); }, 6000);
+        try {
+          if (f.low) await s.getVideoTracks()[0].applyConstraints({ width:{ideal:480}, height:{ideal:640}, frameRate:{ideal:15} }).catch(() => {});
+          if (stream!==s) return clearTimeout(quiet);
+          r = new MediaRecorder(f.silent ? new MediaStream(s.getVideoTracks()) : s, { ...(f.type && {mimeType:f.type}), ...(f.rate && {videoBitsPerSecond:f.rate, audioBitsPerSecond:128e3}) });
+          r.onerror = e => fail((e.error && e.error.name) || 'error');
+          r.ondataavailable = e => {
+            if (!e.data.size || over) return;
+            const ms = Date.now()-began; if (++saved===3) remember(order[k]);
+            tail = tail.then(async () => {
+              if (c.full || over) return;
+              const buf = await e.data.arrayBuffer(), next = { ...c, type:r.mimeType || f.type || 'video/webm', parts:c.parts+1, bytes:c.bytes+buf.byteLength, ms };
+              await tx(['clips','parts'],'readwrite', (cs,ps) => { ps.put(buf,[c.id,c.parts]); cs.put(next); });
+              Object.assign(c, next);
+            }).catch(() => { c.full = true; stop('Storage is full, so recording stopped. Send and delete old clips.'); });
+          };
+          rec = r; r.start(1000);
+        } catch (e) { fail(e.name || 'error'); }
+      };
+      await film(0);
+      if (stream!==s) throw new DOMException('', 'EncodingError');
+      navigator.wakeLock && navigator.wakeLock.request('screen').then(l => { stream ? lock = l : l.release(); }).catch(() => {});
       return { ok:true, text: s.getAudioTracks().length ? 'Recording' : 'Recording without sound' };
     } catch (e) {
       release(s); stream = rec = null;
@@ -79,12 +105,12 @@ const Rec = (() => {
     } finally { starting = false; }
   }
   function stop(reason = '', lost = null){
-    if (!rec) return stopping || Promise.resolve(null);
+    if (!stream) return stopping || Promise.resolve(null);
     const r = rec, s = stream, c = clip;
     rec = stream = clip = null; problem = reason;
     if (lock) { lock.release().catch(() => {}); lock = null; }
     return stopping = (async () => {
-      if (r.state!=='inactive') await new Promise(ok => { r.addEventListener('stop', ok, {once:true}); setTimeout(ok, 4000); try { r.stop(); } catch { ok(); } });
+      if (r && r.state!=='inactive') await new Promise(ok => { r.addEventListener('stop', ok, {once:true}); setTimeout(ok, 4000); try { r.stop(); } catch { ok(); } });
       release(s); await tail;
       if (!c.parts) await remove(c.id).catch(() => {});
       stopping = null; api.onstop(problem || (c.parts ? 'Clip saved' : 'Nothing was recorded'), lost);
@@ -137,6 +163,6 @@ const Rec = (() => {
     try { await result; c.sent = true; await update(c); }
     finally { clearTimeout(timer); clearInterval(watch); peer.destroy(); }
   }
-  const api = { WAYS, start, stop, list, remove, send, onstop(){}, get on(){ return !!rec; }, get starting(){ return starting; }, get ms(){ return clip ? Date.now()-clip.id : 0; } };
+  const api = { WAYS, start, stop, list, remove, send, onstop(){}, get on(){ return !!stream; }, get starting(){ return starting; }, get ms(){ return clip ? Date.now()-clip.id : 0; } };
   return api;
 })();
