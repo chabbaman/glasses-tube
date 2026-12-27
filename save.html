@@ -13,6 +13,9 @@ p{color:#b9c4c9}
 #status{margin:20px 0;padding:16px;border-radius:14px;background:#172126;color:#fff;font-weight:600}
 .clip{margin:18px 0;padding:14px;border-radius:14px;background:#172126}
 video{width:100%;max-height:70vh;border-radius:10px;background:#000;display:block;margin-bottom:12px}
+h2{font-size:19px;margin-bottom:6px}
+#meter{height:14px;border-radius:7px;background:#0c1114;margin:14px 0 8px;overflow:hidden}
+#level{height:100%;width:0;background:#4be08a}
 button{font:inherit;font-weight:600;margin-top:12px;padding:12px 20px;border:0;border-radius:22px;background:#35d6ff;color:#00222b;width:100%}
 </style>
 </head>
@@ -20,8 +23,12 @@ button{font:inherit;font-weight:600;margin-top:12px;padding:12px 20px;border:0;b
 <h1>Clips from your glasses</h1>
 <p>Keep this page open. On the glasses, open Glasses Tube, choose Clips, open a clip, pinch to pause, and choose Send.</p>
 <div id="status" role="status">Starting…</div>
+<div class="clip"><h2>Better guitar sound</h2>
+<p>Use this phone or computer as the microphone. Put it near your guitar and keep this page open with the screen on.</p>
+<button id="micb">Use this as the mic</button><div id="meter" hidden><div id="level"></div></div><p id="micsay" role="status"></p></div>
 <div id="clips"></div>
 <script src="link.js"></script>
+<script src="mic.js"></script>
 <script>
 'use strict';
 const $ = id => document.getElementById(id), say = t => { $('status').textContent = t; };
@@ -61,19 +68,54 @@ function receive(conn){
   }).catch(() => {}); });                  // anything not made with our key is ignored
   conn.on('close', () => { if (c) { c = null; parts = []; busy = false; say('The connection dropped. Send the clip again.'); } });
 }
+// This device as the microphone, sent live to the glasses
+let mic = null, near = new Set(), lock = null;
+const micsay = () => { $('micsay').textContent = !mic ? '' : [...near].some(c => c.call) ? 'Connected. Your glasses will record this sound.' : 'Mic is on. Open Glasses Tube on your glasses to connect.'; };
+function glasses(c){
+  c.on('data', async d => { try { const { msg } = await Link.unseal(key, d); if (msg && msg.mic==='hello') { near.add(c); await sendMic(c); } } catch {} });
+  c.on('close', () => { if (c.call) c.call.close(); near.delete(c); micsay(); });
+}
+async function sendMic(c){
+  if (!mic) return micsay();
+  const call = c.call = peer.call(c.peer, mic, { sdpTransform:Mic.hifi });
+  for (let i=0; i<50 && !(call.peerConnection.localDescription && Mic.print(call.peerConnection.localDescription.sdp)); i++) await new Promise(r => setTimeout(r,100));
+  c.dataChannel.send(await Link.seal(key, 0, { mic:'on', print:Mic.print(call.peerConnection.localDescription.sdp) }));
+  for (const s of call.peerConnection.getSenders()) { try { const p = s.getParameters(); p.encodings[0].maxBitrate = 256000; await s.setParameters(p); } catch {} }
+  call.on('close', () => { if (c.call===call) c.call = null; micsay(); });
+  micsay();
+}
+async function micOff(){
+  if (!mic) return; mic.getTracks().forEach(t => t.stop()); mic = null; $('meter').hidden = true; $('micb').textContent = 'Use this as the mic';
+  for (const c of near) { if (c.call) c.call.close(); c.call = null; try { c.dataChannel.send(await Link.seal(key, 0, { mic:'off' })); } catch {} }
+  if (lock) { lock.release().catch(() => {}); lock = null; } micsay();
+}
+const awake = () => { if (mic && navigator.wakeLock) navigator.wakeLock.request('screen').then(l => { lock = l; }).catch(() => {}); };
+$('micb').onclick = async () => {
+  if (mic) return micOff();
+  try { mic = await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:false, noiseSuppression:false, autoGainControl:false, channelCount:{ideal:2}, sampleRate:{ideal:48000} } }); }
+  catch (e) { $('micsay').textContent = e.name==='NotAllowedError' ? 'Allow the microphone for this page, then try again.' : 'Couldn’t start the microphone.'; return; }
+  mic.getTracks()[0].addEventListener('ended', micOff);
+  $('micb').textContent = 'Stop the mic'; $('meter').hidden = false; awake();
+  const ctx = new AudioContext(), an = ctx.createAnalyser(), buf = new Float32Array(an.fftSize); ctx.createMediaStreamSource(mic).connect(an); ctx.resume();
+  (function meter(){ if (!mic) return ctx.close(); an.getFloatTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v)); $('level').style.width = Math.max(0, Math.min(100, 100+20*Math.log10(m+1e-5)*1.8)) + '%'; requestAnimationFrame(meter); })();
+  for (const c of near) sendMic(c).catch(() => {});
+  micsay();
+};
+addEventListener('visibilitychange', () => { if (!document.hidden) awake(); });
+const linked = () => [...near].some(c => c.open);          // don't drop the glasses while they use this mic
 function connect(){
   clearTimeout(retry); if (peer) peer.destroy();
-  const me = peer = new Peer(id), again = t => { if (me!==peer || busy) return; say(t); clearTimeout(retry); retry = setTimeout(connect, 4000); };
+  const me = peer = new Peer(id), again = t => { if (me!==peer || busy || linked()) return; say(t); clearTimeout(retry); retry = setTimeout(connect, 4000); };
   me.on('open', () => say('Ready. Waiting for your glasses…'));
-  me.on('connection', receive);
-  me.on('disconnected', () => again('Reconnecting…'));
+  me.on('connection', c => c.label==='mic' ? glasses(c) : receive(c));
+  me.on('disconnected', () => { if (linked()) setTimeout(() => { try { if (me===peer && me.disconnected && !me.destroyed) me.reconnect(); } catch {} }, 3000); else again('Reconnecting…'); });
   me.on('error', e => again(e.type==='unavailable-id' ? 'This page is open somewhere else. Close it there.' : 'Connecting…'));
 }
 (async () => {
   if (!secret) return say('Open this page with your own private link.');
   try { key = await Link.keyFor(secret); id = await Link.idFor(secret); await Link.load(); connect(); } catch (e) { say(e.message); }
 })();
-addEventListener('visibilitychange', () => { if (!document.hidden && id && !busy && peer && (peer.disconnected || peer.destroyed)) connect(); });
+addEventListener('visibilitychange', () => { if (!document.hidden && id && !busy && !linked() && peer && (peer.disconnected || peer.destroyed)) connect(); });
 </script>
 </body>
 </html>

@@ -150,6 +150,7 @@ function open(i){
 function close(){
   watching = false; document.body.classList.remove('watching'); Rec.stop(); flash.until = 0;
   if (ready) player.stopVideo();
+  Second.stop();
   row = playing; draw(); if (!loaded) load(chan);
 }
 addEventListener('popstate', () => { if (watching) close(); else Gallery.back(); });
@@ -165,28 +166,65 @@ function choose(){
   if (ready && videos[row]) open(row);
 }
 // Picture size: whole video, medium, filling the display (sides cut off), or guitar tabs
-const SIZES = ['Whole video','Medium','Full screen','Tabs only','Tabs, dark'];
+const SIZES = ['Whole video','Medium','Full screen','Tabs, one row','Tabs, big','Tabs, big and dark'];
 let size = 2;
 const isTab = () => playing>=0 && videos[playing] && /\bTABS?\b/i.test(videos[playing].title);
-const sizeKey = () => isTab() ? 'tabSize' : 'size';           // tab videos remember their own size
-function pickSize(){ const s = store.get(sizeKey()); size = SIZES[s] ? s : (isTab() ? 3 : 2); }
+const sizeKey = () => isTab() ? 'tabs2' : 'size';           // tab videos remember their own size
+function pickSize(){ const s = store.get(sizeKey()); size = SIZES[s] ? s : (isTab() ? 4 : 2); }
 // Tabs are a strip along the bottom of a 1280x720 picture: 480 down to 720, ending at x=1100 where the chord box starts.
 // Show only that strip. The whole width stays, because the notes being played move all the way across it.
-const TAB = { top:480, high:240, wide:1100 };
+const TAB = { top:480, high:240, wide:1100, half:575 };
 function fit(){
   const W = $('watch').clientWidth, H = $('watch').clientHeight, full = Math.max(1, H*16/9/W), f = $('frame').style, st = $('stage').style;
-  document.body.classList.toggle('tabs', size>=3); st.filter = '';
+  document.body.classList.toggle('tabs', size>=3); st.filter = ''; document.body.classList.toggle('big', size>=4);
+  if (size<4) Second.stop();
   if (size<3) { f.cssText = 'width:' + Math.round(W*[1, (1+full)/2, full][size]) + 'px'; return; }
-  const x = W/TAB.wide, high = H*.64, y = high/TAB.high, top = (H-high)*.62;
-  f.cssText = `width:1280px;left:0;top:0;transform-origin:0 0;clip-path:inset(${TAB.top}px ${1280-TAB.wide}px 0 0);transform:translateY(${top-TAB.top*y}px) scale(${x},${y})`;
-  if (size===4) st.filter = 'invert(1) hue-rotate(180deg)';   // light notes on black, which is see-through on the glasses
+  const cut = (e, from, to, top, high) => {        // show picture columns from..to of the strip as one full-width row
+    const x = W/(to-from), y = high/TAB.high;
+    e.cssText = `width:1280px;left:0;top:0;transform-origin:0 0;clip-path:inset(${TAB.top}px ${1280-to}px 0 ${from}px);transform:translate(${-from*x}px,${top-TAB.top*y}px) scale(${x},${y})`;
+  };
+  if (size===3) return cut(f, 0, TAB.wide, H*.22, H*.64);
+  const high = (H-44)/2;                              // two rows: left half above, right half below, nearly twice as wide
+  cut(f, 0, TAB.half, 6, high); cut($('frame2').style, TAB.wide-TAB.half, TAB.wide, 14+high, high);
+  $('wait2').style.cssText = `top:${14+high}px;height:${high}px`;
+  if (size===5) st.filter = 'invert(1) hue-rotate(180deg)';   // light notes on black, which is see-through on the glasses
+  Second.show();
 }
+// The lower row is a second, silent player kept in step with the first (a page may not copy another site's picture)
+const Second = (() => {
+  let p, ok = false, id = '', gaps = [], rest = 0;
+  const cover = on => document.body.classList.toggle('row2', !on);
+  function show(){
+    if (!ready || !watching || !videos[playing]) return;
+    if (!p) {
+      p = new YT.Player('player2', { width:'100%', height:'100%', playerVars:{ controls:0, disablekb:1, playsinline:1, rel:0, fs:0, mute:1, origin:location.origin },
+        events:{ onReady(){ ok = true; p.getIframe().tabIndex = -1; p.mute(); show(); }, onError(){ if (size>=4 && watching) { size = 3; fit(); flash('Second row won’t load, so showing one row', 4000); } } } });
+      return cover(true);
+    }
+    if (!ok || id===videos[playing].id) return;
+    id = videos[playing].id; gaps = []; rest = Date.now()+1500; cover(true); p.mute();
+    p.loadVideoById({ videoId:id, startSeconds:Math.max(0, player.getVideoData().video_id===id ? player.getCurrentTime() : 0) });
+  }
+  function stop(){ if (ok && id) { id = ''; p.stopVideo(); } cover(true); }
+  setInterval(() => {
+    if (!ok || !id || !watching || size<4) return;
+    const a = player.getPlayerState(), b = p.getPlayerState(), gap = player.getCurrentTime()-p.getCurrentTime();
+    if (b===1 && a!==1 && a!==3) p.pauseVideo();
+    if (a===1 && (b===2 || b===5 || b===0)) p.playVideo();
+    const live = b===1 || b===2 || b===3; cover(!live || Math.abs(gap)>1.5);
+    if (!live || a===-1 || Date.now()<rest) { gaps = []; return; }
+    gaps.push(gap); if (gaps.length<4) return;
+    const mid = [...gaps].sort((x,y) => x-y)[1]; gaps = [];
+    if (Math.abs(mid)>.3) { p.seekTo(player.getCurrentTime()+(a===1 ? .15 : 0), true); rest = Date.now()+2000; }
+  }, 300);
+  return { show, stop, get gap(){ return ok && id ? player.getCurrentTime()-p.getCurrentTime() : null; } };
+})();
 addEventListener('resize', fit);
 function peek(){                          // show the title and progress, then clear them away while playing
   const on = player.getPlayerState();
   $('info').classList.remove('hide');
   document.body.classList.toggle('paused', on===2);
-  if (on===2) $('help').replaceChildren(...(Rec.on ? ['▶ Play','■ Stop recording'] : ['▶ Play','● Record','● Record, video muted']).map((t,i) => {
+  if (on===2) $('help').replaceChildren(...(Rec.on ? ['▶ Play','■ Stop recording'] : Mic.ready ? ['▶ Play','● Record'] : ['▶ Play','● Record','● Record, video muted']).map((t,i) => {
     const b = document.createElement('span'); b.className = 'btn' + (i===btn?' sel':''); b.textContent = t; return b;
   }), document.body.classList.contains('tabs') ? '' : '↑ ↓ size');
   else $('help').textContent = 'Pinch: pause · ← → skip 10s · ↑ ↓ volume';
@@ -201,9 +239,9 @@ async function record(quiet){
   if (Rec.starting) return;
   if (Rec.on) { await Rec.stop(); return; }
   clearTimeout(flash.t); $('state').textContent = 'Starting camera… Allow it if asked';
-  const way = nomic || (quiet ? 1 : 0);
+  const way = Mic.ready ? 0 : nomic || (quiet ? 1 : 0);
   if (Rec.WAYS[way].mute && !player.isMuted()) { muted = true; player.mute(); }
-  const r = await Rec.start(videos[playing].title, way);
+  const r = await Rec.start(videos[playing].title, way, Mic.track);
   if (!r.ok) unmute();
   if (!watching) { Rec.stop(); return; }
   btn = 0; tick(); peek(); flash(r.text, r.ok ? 3000 : 8000);
@@ -219,10 +257,12 @@ Rec.onstop = (t, lost) => {
   }
   if (watching) { peek(); flash(t, 4000); } else if (channels[chan].id==='clips') loadClips(chan, t); else note(t + '. Find it under Clips.');
 };
+Mic.onchange = () => { if (!watching) return; if (Rec.on && !Mic.ready) flash('Phone mic dropped out', 5000); else if (!Rec.on) { btn = 0; if (!(flash.until>Date.now())) status(); peek(); } };
+setInterval(() => { if (!document.hidden && !Rec.on && !Rec.starting && !sending) Mic.look(secret); }, 8000);
 function tick(){ document.body.classList.toggle('rec', Rec.on); if (Rec.on) $('rec').textContent = clock(Rec.ms/1000); }
 function flash(t, ms = 1200){ $('state').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => { flash.t = 0; status(); }, ms); flash.until = Date.now()+ms; }
 let blocked = false;                     // YouTube refused this video, so keep saying so
-function status(){ if (blocked) { $('state').textContent = 'YouTube won’t play this one here. Go back and pick another.'; return; } $('state').textContent = ({'-1':'Ad playing, or pinch to start',1:'Playing',2:'Paused',3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
+function status(){ if (blocked) { $('state').textContent = 'YouTube won’t play this one here. Go back and pick another.'; return; } $('state').textContent = ({'-1':'Ad playing, or pinch to start',1:'Playing',2:'Paused · ' + (Mic.ready ? 'phone mic connected' : 'glasses mic'),3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
 
 function act(k){
   if (typing) { if (k==='ArrowDown') leave(true); if (k==='ArrowUp') leave(false); return; }
@@ -232,7 +272,7 @@ function act(k){
     const paused = player.getPlayerState()===2;
     if (Rec.starting) return;
     if (k==='Enter') paused && btn>0 ? record(btn===2) : toggle();
-    if (paused && (k==='ArrowLeft' || k==='ArrowRight')) btn = Math.max(0,Math.min(Rec.on ? 1 : 2, btn+(k==='ArrowRight'?1:-1)));
+    if (paused && (k==='ArrowLeft' || k==='ArrowRight')) btn = Math.max(0,Math.min(Rec.on || Mic.ready ? 1 : 2, btn+(k==='ArrowRight'?1:-1)));
     else if (k==='ArrowLeft' || k==='ArrowRight') { const d = k==='ArrowLeft'?-10:10; player.seekTo(Math.max(0,player.getCurrentTime()+d),true); flash((d>0?'+':'−')+'10 seconds'); }
     if (paused && (k==='ArrowUp' || k==='ArrowDown')) { size = Math.max(0,Math.min(SIZES.length-1,size+(k==='ArrowUp'?1:-1))); store.set(sizeKey(),size); fit(); flash(SIZES[size]); }
     else if (muted && (k==='ArrowUp' || k==='ArrowDown')) flash('Muted while recording');

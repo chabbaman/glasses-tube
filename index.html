@@ -31,6 +31,11 @@ body.watching #home{visibility:hidden}
 #q:focus{border-color:#35d6ff;background:#0b2a33}
 #note{color:#bbb;font-size:18px;padding-top:8px;flex:none;min-height:32px}
 #frame{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:100%;aspect-ratio:16/9;pointer-events:none;background:#000}
+#frame2{display:none;position:absolute;aspect-ratio:16/9;pointer-events:none}
+body.big #frame2{display:block}
+#frame2 iframe{width:100%;height:100%;border:0;display:block}
+#wait2{display:none;position:absolute;left:0;right:0;background:#000;color:#bbb;padding:40px 20px;text-align:center}
+body.big:not(.row2) #wait2{display:block}
 #frame iframe{width:100%;height:100%;border:0;display:block}
 #info{position:absolute;left:0;right:0;bottom:0;padding:14px 16px;background:#000;transition:opacity .2s}
 #info.hide{opacity:0}
@@ -74,7 +79,8 @@ body.viewing #view{display:block}
 <body>
 <main id="home"><div id="chips"></div><form id="find" hidden><input id="q" type="text" placeholder="Song or artist" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Search songs"></form><div id="list"></div><div id="note">Loading…</div></main>
 <section id="watch">
-  <div id="stage"><div id="frame"><div id="player"></div></div></div>
+  <div id="stage"><div id="frame"><div id="player"></div></div><div id="frame2"><div id="player2"></div></div></div>
+  <div id="wait2">Loading the second row…</div>
   <div id="rec">0:00</div>
   <div id="info"><div id="title"></div><div id="bar"><div id="fill"></div></div>
   <div id="row"><span id="state"></span><span id="time"></span></div>
@@ -86,6 +92,7 @@ body.viewing #view{display:block}
   <div class="vrow"><span id="vmsg" role="status"></span><span id="vtime"></span></div><div id="vbtns"></div></div>
 </section>
 <script src="link.js"></script>
+<script src="mic.js"></script>
 <script src="record.js"></script>
 <script src="search.js"></script>
 <script src="gallery.js"></script>

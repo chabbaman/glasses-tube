@@ -38,11 +38,11 @@ const Rec = (() => {
 
   // The glasses may shut the camera or mic off once a video plays. Each failed try moves on to the next way of filming.
   const WAYS = [{mic:true,mute:false}, {mic:true,mute:true,label:'video muted'}, {mic:false,mute:true,label:'no mic'}, {mic:false,mute:true,low:true,label:'no mic, small'}];
-  async function camera(way){
+  async function camera(way, outside){
     const m = navigator.mediaDevices;
     if (!m || !m.getUserMedia || !window.MediaRecorder) throw new DOMException('', 'NotFoundError');
     const video = way.low ? { width:{ideal:480}, height:{ideal:640}, frameRate:{ideal:15} } : { width:{ideal:720}, height:{ideal:1280}, frameRate:{ideal:30} };
-    if (!way.mic) return await m.getUserMedia({ video });
+    if (!way.mic || outside) return await m.getUserMedia({ video });
     // The mic is tuned for speech: its noise filter treats a guitar as noise, and its echo filter removes anything that
     // sounds like the video. Ask for both off; what the glasses really did is kept with the clip.
     const audio = { echoCancellation:false, noiseSuppression:false, autoGainControl:false, voiceIsolation:false, channelCount:{ideal:2}, sampleRate:{ideal:48000} };
@@ -51,31 +51,31 @@ const Rec = (() => {
   }
   // With the speech processing off a guitar comes in quietly, so turn it up, with a limiter so loud strums don't crackle
   let ctx;
-  async function louder(s){
-    const mic = s.getAudioTracks()[0]; if (!mic) return s;
+  async function louder(s, mic, amount){
+    if (!mic) return s;
     try {
       ctx = new AudioContext(); await Promise.race([ctx.resume(), new Promise(ok => setTimeout(ok, 600))]);
       if (ctx.state!=='running') throw 0;
       const from = ctx.createMediaStreamSource(new MediaStream([mic])), low = ctx.createBiquadFilter(), gain = ctx.createGain(), lim = ctx.createDynamicsCompressor(), to = ctx.createMediaStreamDestination();
-      low.type = 'highpass'; low.frequency.value = 60; gain.gain.value = 5;
+      low.type = 'highpass'; low.frequency.value = 60; gain.gain.value = amount;
       lim.threshold.value = -8; lim.knee.value = 4; lim.ratio.value = 20; lim.attack.value = .003; lim.release.value = .2;
       from.connect(low).connect(gain).connect(lim).connect(to);
       return new MediaStream([...s.getVideoTracks(), ...to.stream.getAudioTracks()]);
-    } catch { quietDown(); return s; }
+    } catch { quietDown(); return new MediaStream([...s.getVideoTracks(), mic]); }
   }
   const quietDown = () => { if (ctx) ctx.close().catch(() => {}); ctx = null; };
   const heard = s => { const t = s.getAudioTracks()[0]; if (!t) return 'No sound recorded'; const g = t.getSettings(), on = [g.noiseSuppression && 'noise', g.echoCancellation && 'echo', g.autoGainControl && 'level'].filter(Boolean); return on.length ? 'Voice filter stayed on (' + on.join(', ') + ')' : 'Music sound'; };
   const release = s => s && s.getTracks().forEach(t => t.stop());
 
-  async function start(title, n = 0){
+  async function start(title, n = 0, outside = null){       // outside = live sound from a phone or computer
     if (starting || stream) return { ok:false, text:'Already recording' };
     starting = true; problem = '';
     let s;
     try {
-      const way = WAYS[n]; s = await camera(way);
+      const way = WAYS[n]; s = await camera(way, outside);
       if (document.hidden) throw new DOMException('', 'AbortError');
-      const out = await louder(s); if (document.hidden) throw new DOMException('', 'AbortError');
-      const c = clip = { id:Date.now(), title, sound:heard(s), type:'', parts:0, bytes:0, ms:0, sent:false };
+      const out = outside ? await louder(s, outside.clone(), 2) : await louder(s, s.getAudioTracks()[0], 5); if (document.hidden) throw new DOMException('', 'AbortError');
+      const c = clip = { id:Date.now(), title, sound:outside ? 'Phone or Mac mic' : heard(s), type:'', parts:0, bytes:0, ms:0, sent:false };
       await update(c);
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
       const lost = what => { if (stream===s) stop('', { what, way:n, sec:Math.round((Date.now()-c.id)/100)/10 }); };
