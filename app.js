@@ -17,10 +17,16 @@ let channels = parse(hash);
 if (channels.length) store.set('channels', hash);
 else channels = parse(store.get('channels') || DEFAULTS);
 
+// #k=... is the private key shared with the save page, where recorded clips are sent
+const secret = (location.hash.match(/(?:^#|&)k=([\w-]{20,})/) || [])[1] || store.get('key') || '';
+if (secret) store.set('key', secret);
+channels.unshift({ name:'Clips', id:'clips' });
+
 const MAX = 12, FRESH = 30*60*1000;
-let player, ready = false, chan = 0, videos = [], row = -1, chip = 0, watching = false, playing = -1, job = 0, loaded = false;
+let player, ready = false, chan = 1, videos = [], row = -1, chip = 1, watching = false, playing = -1, job = 0, loaded = false;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const note = t => { $('note').textContent = t; };
+const clock = s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 
 function draw(){
   $('chips').replaceChildren(...channels.map((c,i) => {
@@ -32,8 +38,10 @@ function draw(){
   $('list').replaceChildren(...videos.map((v,i) => {
     const b = document.createElement('button'), im = new Image(), s = document.createElement('span');
     b.className = 'vid' + (i===row?' sel':'');
-    im.src = `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`; im.alt = '';
-    s.textContent = v.title; b.append(im,s); b.onclick = () => { row=i; choose(); };
+    s.textContent = v.title;
+    if (v.clip) { b.classList.add('clip'); b.append(s); }
+    else { im.src = `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`; im.alt = ''; b.append(im,s); }
+    b.onclick = () => { row=i; choose(); };
     return b;
   }));
   const el = document.querySelector('.sel');
@@ -71,7 +79,34 @@ async function videosFor(c, mine){
   for (let i=0; i<Math.min(ids.length,48) && got.length<MAX; i+=MAX) got.push(...(await Promise.all(ids.slice(i,i+MAX).map(details))).filter(Boolean));
   return got.slice(0,MAX);
 }
+// Recorded clips: pinch one to send it (and the rest) to the save page, pinch a sent one twice to delete it
+let sending = false, sure = 0;
+const clipName = c => `${c.sent ? '✓ Sent' : 'Not sent'} · ${clock(c.ms/1000)} · ${Math.max(1,Math.round(c.bytes/1e6))} MB · ${c.title}`;
+async function loadClips(i, say){
+  const mine = ++job; chan = i; loaded = false; sure = 0;
+  const all = await Rec.list().catch(() => null);
+  if (mine!==job) return;
+  videos = (all || []).map(c => ({ id:c.id, clip:c, title:clipName(c) }));
+  if (row>=videos.length) row = videos.length-1;
+  loaded = true; draw();
+  note(say || (!all ? 'This browser can’t store clips.' : !videos.length ? 'No clips yet. Pause a video, then choose Record.' : 'Open the save page, then pinch a clip to send it'));
+}
+async function pickClip(v){
+  if (sending) return;
+  if (v.clip.sent) {
+    if (sure!==v.id) { sure = v.id; return note('Already sent. Pinch again to delete it from the glasses.'); }
+    await Rec.remove(v.id).catch(() => {}); return loadClips(chan, 'Deleted');
+  }
+  sending = true; let say = 'All clips sent. Check they’re saved before deleting them here.';
+  const here = () => channels[chan].id==='clips' && !watching && !document.hidden;
+  try {
+    for (const c of [v.clip, ...videos.map(x => x.clip).filter(c => c!==v.clip && !c.sent)]) await Rec.send(c, secret, t => { if (here()) note(t); }, here);
+  } catch (e) { say = e.message; }
+  sending = false;
+  if (channels[chan].id==='clips' && !watching) loadClips(chan, say);
+}
 async function load(i){
+  if (channels[i].id==='clips') { videos = []; return loadClips(i); }
   const mine = ++job, c = channels[i], key = 'v2:'+c.id, old = store.get(key);
   chan = i; videos = old ? old.v : []; loaded = false; draw();
   if (old && Date.now()-old.t < FRESH) { loaded = true; return note('Swipe to move · pinch to choose'); }
@@ -93,7 +128,7 @@ function open(i){
   player.loadVideoById(videos[i].id);
 }
 function close(){
-  watching = false; document.body.classList.remove('watching');
+  watching = false; document.body.classList.remove('watching'); Rec.stop();
   if (ready) player.stopVideo();
   row = playing; draw(); if (!loaded) load(chan);
 }
@@ -101,6 +136,7 @@ addEventListener('popstate', () => { if (watching) close(); });
 
 function choose(){
   if (row<0) { load(chip); return; }
+  if (videos[row] && videos[row].clip) return pickClip(videos[row]);
   if (ready && videos[row]) open(row);
 }
 // Picture size: whole video, medium, filling the display (sides cut off), or guitar tabs
@@ -124,12 +160,27 @@ function peek(){                          // show the title and progress, then c
   const on = player.getPlayerState();
   $('info').classList.remove('hide');
   document.body.classList.toggle('paused', on===2);
-  $('help').textContent = on===2 ? 'Pinch: play · ← → skip 10s · ↑ ↓ picture size' : 'Pinch: pause · ← → skip 10s · ↑ ↓ volume';
+  if (on===2) $('help').replaceChildren(...['▶ Play', Rec.on ? '■ Stop recording' : '● Record'].map((t,i) => {
+    const b = document.createElement('span'); b.className = 'btn' + (i===btn?' sel':''); b.textContent = t; return b;
+  }), '↑ ↓ size');
+  else $('help').textContent = 'Pinch: pause · ← → skip 10s · ↑ ↓ volume';
   clearTimeout(peek.t);
   peek.t = setTimeout(() => { if (player.getPlayerState()===1) $('info').classList.add('hide'); }, 2500);
 }
 function toggle(){ player.getPlayerState()===1 ? player.pauseVideo() : player.playVideo(); }
-function flash(t){ $('state').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(status, 1200); }
+let btn = 0;                              // which paused button is picked: play, or record
+async function record(){
+  if (Rec.starting) return;
+  if (Rec.on) { await Rec.stop(); return; }
+  clearTimeout(flash.t); $('state').textContent = 'Starting camera… Allow it if asked';
+  const r = await Rec.start(videos[playing].title);
+  if (!watching) { Rec.stop(); return; }
+  btn = 0; tick(); peek(); flash(r.text, r.ok ? 2000 : 8000);
+  if (r.ok) player.playVideo();
+}
+Rec.onstop = t => { btn = 0; tick(); if (watching) { peek(); flash(t, 4000); } else if (channels[chan].id==='clips') loadClips(chan, t); else note(t + '. Find it under Clips.'); };
+function tick(){ document.body.classList.toggle('rec', Rec.on); if (Rec.on) $('rec').textContent = clock(Rec.ms/1000); }
+function flash(t, ms = 1200){ $('state').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => { flash.t = 0; status(); }, ms); flash.until = Date.now()+ms; }
 let blocked = false;                     // YouTube refused this video, so keep saying so
 function status(){ if (blocked) { $('state').textContent = 'YouTube won’t play this one here. Go back and pick another.'; return; } $('state').textContent = ({1:'Playing',2:'Paused',3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
 
@@ -137,8 +188,10 @@ function act(k){
   if (watching) {
     if (!ready) return;
     const paused = player.getPlayerState()===2;
-    if (k==='Enter') toggle();
-    if (k==='ArrowLeft' || k==='ArrowRight') { const d = k==='ArrowLeft'?-10:10; player.seekTo(Math.max(0,player.getCurrentTime()+d),true); flash((d>0?'+':'−')+'10 seconds'); }
+    if (Rec.starting) return;
+    if (k==='Enter') paused && btn===1 ? record() : toggle();
+    if (paused && (k==='ArrowLeft' || k==='ArrowRight')) btn = k==='ArrowRight' ? 1 : 0;
+    else if (k==='ArrowLeft' || k==='ArrowRight') { const d = k==='ArrowLeft'?-10:10; player.seekTo(Math.max(0,player.getCurrentTime()+d),true); flash((d>0?'+':'−')+'10 seconds'); }
     if (paused && (k==='ArrowUp' || k==='ArrowDown')) { size = Math.max(0,Math.min(3,size+(k==='ArrowUp'?1:-1))); store.set(sizeKey(),size); fit(); flash(SIZES[size]); }
     else if (k==='ArrowUp' || k==='ArrowDown') { player.unMute(); const v = Math.max(0,Math.min(100,player.getVolume()+(k==='ArrowUp'?10:-10))); player.setVolume(v); flash('Volume '+v+'%'); }
     peek();
@@ -177,13 +230,14 @@ addEventListener('touchend', e => {
   if (Math.max(Math.abs(x),Math.abs(y))<30) return;
   act(Math.abs(x)>Math.abs(y) ? (x>0?'ArrowRight':'ArrowLeft') : (y>0?'ArrowDown':'ArrowUp'));
 }, {passive:true});
-$('watch').addEventListener('click', () => { if (watching && ready) toggle(); });
+$('watch').addEventListener('click', () => { if (watching && ready) act('Enter'); });
 
 // Keep keys coming to this page, never into YouTube's frame
 setInterval(() => {
   if (document.activeElement && document.activeElement.tagName==='IFRAME') { document.activeElement.blur(); window.focus(); }
+  tick();
   if (!watching || !ready || !player.getDuration) return;
-  const d = player.getDuration()||0, t = player.getCurrentTime()||0, f = s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+  const d = player.getDuration()||0, t = player.getCurrentTime()||0, f = clock;
   $('fill').style.width = d ? (100*t/d)+'%' : 0; $('time').textContent = d ? f(t)+' / '+f(d) : '';
 }, 500);
 
@@ -193,12 +247,12 @@ window.onYouTubeIframeAPIReady = () => {
     playerVars:{ controls:0, disablekb:1, playsinline:1, rel:0, fs:0, origin:location.origin },
     events:{
       onReady(){ ready = true; player.getIframe().tabIndex = -1; },
-      onStateChange(e){ if (!watching) return; status(); peek(); if (e.data===0 && playing+1<videos.length) open(playing+1); },
+      onStateChange(e){ if (!watching) return; if (e.data===1) btn = 0; if (!(flash.until>Date.now()) && !Rec.starting) status(); peek(); if (e.data===0 && playing+1<videos.length) open(playing+1); },
       onError(e){ if (!watching) return; blocked = true; $('info').classList.remove('hide'); clearTimeout(peek.t); status(); }
     }
   });
 };
-draw(); load(0);
+draw(); load(1);
 const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api';
 s.onerror = () => note('Couldn’t reach YouTube. Check the connection.');
 document.head.append(s);

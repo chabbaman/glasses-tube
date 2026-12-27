@@ -41,16 +41,26 @@ body.tabs.paused #help{display:block;margin:2px 0 4px}
 #fill{height:100%;width:0;background:#35d6ff;border-radius:4px}
 #row{display:flex;justify-content:space-between;font-size:20px}
 #help{color:#bbb;font-size:18px;margin-top:12px}
+#help .btn{display:inline-block;padding:4px 14px;margin-right:10px;border:3px solid #555;border-radius:20px;color:#fff}
+#help .btn.sel{background:#0b2a33}
+#rec{position:absolute;top:6px;right:8px;z-index:3;padding:2px 10px;border-radius:14px;background:#000;font-size:18px;display:none}
+#rec::before{content:'●';color:#ff4545;margin-right:6px}
+body.rec #rec{display:block}
+body.rec.tabs #title{padding-right:96px}
+.vid.clip{padding:14px}
 </style>
 </head>
 <body>
 <main id="home"><div id="chips"></div><div id="list"></div><div id="note">Loading…</div></main>
 <section id="watch">
   <div id="frame"><div id="player"></div></div>
+  <div id="rec">0:00</div>
   <div id="info"><div id="title"></div><div id="bar"><div id="fill"></div></div>
   <div id="row"><span id="state"></span><span id="time"></span></div>
   <div id="help"></div></div>
 </section>
+<script src="link.js"></script>
+<script src="record.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
