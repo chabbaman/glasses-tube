@@ -253,7 +253,10 @@ window.onYouTubeIframeAPIReady = () => {
   });
 };
 draw(); load(1);
-const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api';
-s.onerror = () => note('Couldn’t reach YouTube. Check the connection.');
-document.head.append(s);
+(function youtube(){                       // keep trying: the glasses' connection can take a moment to come back
+  const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api';
+  s.onerror = () => { s.remove(); note('No internet on the glasses. Trying again…'); setTimeout(youtube, 3000); };
+  s.onload = () => { if (!loaded) note('Loading…'); };
+  document.head.append(s);
+})();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
