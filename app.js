@@ -26,7 +26,7 @@ channels.push({ name:'Sign in', id:'signin' });
 const SIGNIN = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=' + encodeURIComponent('https://www.youtube.com/signin?action_handle_signin=true&app=m&next=%2F');
 
 const MAX = 12, FRESH = 30*60*1000;
-let player, ready = false, chan = 2, videos = [], row = -1, chip = 2, typing = false, watching = false, playing = -1, job = 0, loaded = false;
+let player, tube, ready = false, chan = 2, videos = [], row = -1, chip = 2, typing = false, watching = false, playing = -1, job = 0, loaded = false;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const note = t => { $('note').textContent = t; };
 const clock = s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
@@ -64,12 +64,12 @@ async function details(id){
 let lastList = '';
 async function idsFor(listId, mine, tries = 60){
   // The player can report the new list's id while still holding the previous list, so wait for the contents to change
-  const before = lastList===listId ? '' : (player.getPlaylist() || []).join();
+  const before = lastList===listId ? '' : (tube.getPlaylist() || []).join();
   for (let i=0;i<tries;i++){
-    if (i%15===0) player.cuePlaylist({ listType:'playlist', list:listId });   // ask again if YouTube hasn't answered in 3s
+    if (i%15===0) tube.cuePlaylist({ listType:'playlist', list:listId });   // ask again if YouTube hasn't answered in 3s
     await wait(200);
     if (mine !== job) return null;
-    const p = player.getPlaylistId()===listId && player.getPlaylist();
+    const p = tube.getPlaylistId()===listId && tube.getPlaylist();
     if (p && p.length && p.join()!==before) { lastList = listId; return p; }
   }
   return [];
@@ -144,12 +144,39 @@ function open(i){
   playing = i; if (!watching) history.pushState({w:1},'');
   watching = true; document.body.classList.add('watching');
   $('title').textContent = videos[i].title; $('state').textContent = 'Starting…'; $('fill').style.width = 0; $('time').textContent = '';
-  blocked = false; pickSize(); fit(); peek();
+  blocked = false; begin(i);
+}
+// Play through your Mac when it's reachable (your own YouTube login, so no ads), and from YouTube directly when it isn't
+function use(p){
+  if (player!==p && player) { if (player===tube) { if (ready) tube.stopVideo(); Second.stop(); } else Far.stopVideo(); }
+  player = p; document.body.classList.toggle('mac', p===Far);
+}
+async function begin(i){
+  if (!Mac.ready && store.get('mac')) {      // it worked before, so give it a moment to connect
+    if (player!==tube) use(tube); $('state').textContent = 'Connecting to your Mac…'; Mac.look(secret);
+    for (let t=0; t<30 && !Mac.ready && watching && playing===i; t++) await wait(100);
+    if (!watching || playing!==i) return;
+  }
+  use(Mac.ready ? Far : tube); pickSize(); fit(); peek(); if (!muted) player.unMute();
   player.loadVideoById(videos[i].id);
+}
+function lost(){                            // the Mac went away: carry on from the same moment
+  if (!watching || player!==Far) return;
+  const at = Far.getCurrentTime(), held = Far.getPlayerState()===2; use(tube); fit(); if (muted) tube.mute(); else tube.unMute();
+  tube.loadVideoById({ videoId:videos[playing].id, startSeconds:at }); flash('Lost your Mac. Playing from YouTube, so ads may show.', 5000);
+}
+Mac.onchange = () => { if (Mac.ready) { store.set('mac', 1); if (player===Far) Far.attach(); } else lost(); };
+Far.onchange = e => { if (player===Far) changed(e); };
+setInterval(() => { if (document.hidden) return; if (!Rec.on && !Rec.starting) Mac.look(secret); if (watching && player===Far && Far.stuck) { lost(); Mac.drop(); } }, 3000);
+function changed(s){
+  if (!watching) return;
+  if (s===1) { btn = 0; if (!Rec.on) flash.until = 0; }
+  if (!(flash.until>Date.now()) && !Rec.starting) status(); peek();
+  if (s===0 && playing+1<videos.length) open(playing+1);
 }
 function close(){
   watching = false; document.body.classList.remove('watching'); Rec.stop(); flash.until = 0;
-  if (ready) player.stopVideo();
+  if (player===Far || ready) player.stopVideo();
   Second.stop();
   row = playing; draw(); if (!loaded) load(chan);
 }
@@ -188,7 +215,7 @@ function fit(){
   cut(f, 0, TAB.half, 6, high); cut($('frame2').style, TAB.wide-TAB.half, TAB.wide, 14+high, high);
   $('wait2').style.cssText = `top:${14+high}px;height:${high}px`;
   if (size===5) st.filter = 'invert(1) hue-rotate(180deg)';   // light notes on black, which is see-through on the glasses
-  Second.show();
+  if (player===Far) document.body.classList.add('row2'); else Second.show();
 }
 // The lower row is a second, silent player kept in step with the first (a page may not copy another site's picture)
 const Second = (() => {
@@ -198,7 +225,7 @@ const Second = (() => {
     if (!ready || !watching || !videos[playing]) return;
     if (!p) {
       p = new YT.Player('player2', { width:'100%', height:'100%', playerVars:{ controls:0, disablekb:1, playsinline:1, rel:0, fs:0, mute:1, origin:location.origin },
-        events:{ onReady(){ ok = true; p.getIframe().tabIndex = -1; p.mute(); show(); }, onError(){ if (size>=4 && watching) { size = 3; fit(); flash('Second row won’t load, so showing one row', 4000); } } } });
+        events:{ onReady(){ ok = true; p.getIframe().tabIndex = -1; p.mute(); show(); }, onApiChange:nocaptions, onStateChange:nocaptions, onError(){ if (size>=4 && watching) { size = 3; fit(); flash('Second row won’t load, so showing one row', 4000); } } } });
       return cover(true);
     }
     if (!ok || id===videos[playing].id) return;
@@ -207,7 +234,7 @@ const Second = (() => {
   }
   function stop(){ if (ok && id) { id = ''; p.stopVideo(); } cover(true); }
   setInterval(() => {
-    if (!ok || !id || !watching || size<4) return;
+    if (!ok || !id || !watching || size<4 || player!==tube) return;
     const a = player.getPlayerState(), b = p.getPlayerState(), gap = player.getCurrentTime()-p.getCurrentTime();
     if (b===1 && a!==1 && a!==3) p.pauseVideo();
     if (a===1 && (b===2 || b===5 || b===0)) p.playVideo();
@@ -259,10 +286,12 @@ Rec.onstop = (t, lost) => {
 };
 Mic.onchange = () => { if (!watching) return; if (Rec.on && !Mic.ready) flash('Phone mic dropped out', 5000); else if (!Rec.on) { btn = 0; if (!(flash.until>Date.now())) status(); peek(); } };
 setInterval(() => { if (!document.hidden && !Rec.on && !Rec.starting && !sending) Mic.look(secret); }, 8000);
+Mic.look(secret); Mac.look(secret);
 function tick(){ document.body.classList.toggle('rec', Rec.on); if (Rec.on) $('rec').textContent = clock(Rec.ms/1000); }
 function flash(t, ms = 1200){ $('state').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => { flash.t = 0; status(); }, ms); flash.until = Date.now()+ms; }
+const sharp = () => { const q = ({small:240,tiny:144,medium:360,large:480,hd720:720,hd1080:1080})[tube.getPlaybackQuality && tube.getPlaybackQuality()]; return q ? ' · ' + q + 'p' : ''; };
 let blocked = false;                     // YouTube refused this video, so keep saying so
-function status(){ if (blocked) { $('state').textContent = 'YouTube won’t play this one here. Go back and pick another.'; return; } $('state').textContent = ({'-1':'Ad playing, or pinch to start',1:'Playing',2:'Paused · ' + (Mic.ready ? 'phone mic connected' : 'glasses mic'),3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
+function status(){ if (blocked) { $('state').textContent = 'YouTube won’t play this one here. Go back and pick another.'; return; } $('state').textContent = ({'-1':'Ad playing, or pinch to start',1:player===Far ? 'Playing from your Mac, no ads' : 'Playing' + sharp(),2:'Paused · ' + (Mic.ready ? 'phone mic connected' : 'glasses mic'),3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
 
 function act(k){
   if (typing) { if (k==='ArrowDown') leave(true); if (k==='ArrowUp') leave(false); return; }
@@ -327,14 +356,18 @@ setInterval(() => {
   $('fill').style.width = d ? (100*t/d)+'%' : 0; $('time').textContent = d ? f(t)+' / '+f(d) : '';
 }, 500);
 
+// YouTube turns captions on by itself for muted videos, which would cover the tabs
+function nocaptions(e){ try { e.target.unloadModule('captions'); e.target.setOption('captions', 'track', {}); } catch {} }
+
 window.onYouTubeIframeAPIReady = () => {
-  player = new YT.Player('player', {
+  player = tube = new YT.Player('player', {
     width:'100%', height:'100%',
     playerVars:{ controls:0, disablekb:1, playsinline:1, rel:0, fs:0, origin:location.origin },
     events:{
-      onReady(){ ready = true; player.getIframe().tabIndex = -1; },
-      onStateChange(e){ if (!watching) return; if (e.data===1) { btn = 0; if (!Rec.on) flash.until = 0; } if (!(flash.until>Date.now()) && !Rec.starting) status(); peek(); if (e.data===0 && playing+1<videos.length) open(playing+1); },
-      onError(e){ if (!watching) return; blocked = true; $('info').classList.remove('hide'); clearTimeout(peek.t); status(); }
+      onReady(){ ready = true; tube.getIframe().tabIndex = -1; },
+      onApiChange:nocaptions,
+      onStateChange(e){ nocaptions(e); if (player===tube) changed(e.data); },
+      onError(e){ if (!watching || player!==tube) return; blocked = true; $('info').classList.remove('hide'); clearTimeout(peek.t); status(); }
     }
   });
 };

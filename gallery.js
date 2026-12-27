@@ -114,5 +114,5 @@ const Gallery = (() => {
     v().addEventListener('timeupdate', () => { const c = on && videos[at] && videos[at].clip; if (!c) return; const s = c.ms/1000, t = v().ended ? s : Math.min(s, v().currentTime); el('vfill').style.width = (s ? 100*t/s : 0) + '%'; el('vtime').textContent = clock(t) + ' / ' + clock(s); });
     el('view').addEventListener('click', () => key('Enter'));
   }
-  return { tile, thumbs, open, back, say, key, grid, hint, start, get on(){ return on; } };
+  return { tile, thumbs, picture, open, back, say, key, grid, hint, start, get on(){ return on; } };
 })();

@@ -27,8 +27,8 @@ const Rec = (() => {
   const list = async () => (await tx(['clips'],'readonly', c => c.getAll())).filter(c => c.parts).sort((a,b) => b.id-a.id);
   const part = (id, n) => tx(['parts'],'readonly', p => p.get([id,n]));
   const blob = async (c, most = Infinity) => { const all = []; for (let n=0; n<Math.min(c.parts,most); n++) all.push(await part(c.id,n)); return new Blob(all, { type:c.type.split(';')[0] }); };
-  const update = c => tx(['clips'],'readwrite', s => { s.put(c); });
-  const remove = id => tx(['clips','parts'],'readwrite', (c,p) => { c.delete(id); p.delete(IDBKeyRange.bound([id,0],[id,Infinity])); });
+  const update = c => tx(['clips'],'readwrite', s => { s.put(c); }).then(r => { api.onlist(); return r; });
+  const remove = id => tx(['clips','parts'],'readwrite', (c,p) => { c.delete(id); p.delete(IDBKeyRange.bound([id,0],[id,Infinity])); }).then(r => { api.onlist(); return r; });
 
   const why = e => ({
     NotFoundError: 'No camera for this app. Turn on Developer Mode, then add the app again.',
@@ -132,7 +132,7 @@ const Rec = (() => {
       if (r && r.state!=='inactive') await new Promise(ok => { r.addEventListener('stop', ok, {once:true}); setTimeout(ok, 4000); try { r.stop(); } catch { ok(); } });
       release(s); quietDown(); await tail;
       if (!c.parts) await remove(c.id).catch(() => {});
-      stopping = null; api.onstop(problem || (c.parts ? 'Clip saved' : 'Nothing was recorded'), lost);
+      stopping = null; api.onlist(); api.onstop(problem || (c.parts ? 'Clip saved' : 'Nothing was recorded'), lost);
       return c;
     })();
   }
@@ -182,6 +182,6 @@ const Rec = (() => {
     try { await result; c.sent = true; await update(c); }
     finally { clearTimeout(timer); clearInterval(watch); peer.destroy(); }
   }
-  const api = { WAYS, update, blob, start, stop, list, remove, send, onstop(){}, get on(){ return !!stream; }, get starting(){ return starting; }, get ms(){ return clip ? Date.now()-clip.id : 0; } };
+  const api = { WAYS, update, blob, start, stop, list, remove, send, onstop(){}, onlist(){}, get id(){ return clip ? clip.id : 0; }, get on(){ return !!stream; }, get starting(){ return starting; }, get ms(){ return clip ? Date.now()-clip.id : 0; } };
   return api;
 })();
