@@ -182,7 +182,7 @@ Rec.onstop = t => { btn = 0; tick(); if (watching) { peek(); flash(t, 4000); } e
 function tick(){ document.body.classList.toggle('rec', Rec.on); if (Rec.on) $('rec').textContent = clock(Rec.ms/1000); }
 function flash(t, ms = 1200){ $('state').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => { flash.t = 0; status(); }, ms); flash.until = Date.now()+ms; }
 let blocked = false;                     // YouTube refused this video, so keep saying so
-function status(){ if (blocked) { $('state').textContent = 'YouTube won’t play this one here. Go back and pick another.'; return; } $('state').textContent = ({1:'Playing',2:'Paused',3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
+function status(){ if (blocked) { $('state').textContent = 'YouTube won’t play this one here. Go back and pick another.'; return; } $('state').textContent = ({'-1':'Ad playing, or pinch to start',1:'Playing',2:'Paused',3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
 
 function act(k){
   if (watching) {
