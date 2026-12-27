@@ -69,7 +69,7 @@ const Gallery = (() => {
     if (!on || !videos[at]) return;
     const c = videos[at].clip, go = playing(), box = el('vbtns');
     el('vbar').classList.remove('hide'); el('view').classList.toggle('asking', asking);
-    el('vmsg').textContent = asking ? 'Delete this clip?' + (c.sent ? '' : ' It hasn’t been sent anywhere yet.') : msg;
+    el('vmsg').textContent = asking ? 'Delete this clip?' + (c.sent ? '' : ' It hasn’t been sent anywhere yet.') : msg || (go ? '' : c.sound || '');
     const names = asking ? ['Cancel','Delete'] : go ? [] : [v().ended ? '↻ Replay' : '▶ Play', c.sent ? 'Send again' : 'Send', 'Delete'];
     box.replaceChildren(...names.map((t,i) => { const b = document.createElement('span'); b.className = 'btn' + (i===btn?' sel':'') + (asking&&i===1?' red':''); b.textContent = t; return b; }));
     clearTimeout(hideT); if (go && !msg) hideT = setTimeout(() => { if (playing()) el('vbar').classList.add('hide'); }, 2000);

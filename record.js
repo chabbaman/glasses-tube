@@ -43,11 +43,28 @@ const Rec = (() => {
     if (!m || !m.getUserMedia || !window.MediaRecorder) throw new DOMException('', 'NotFoundError');
     const video = way.low ? { width:{ideal:480}, height:{ideal:640}, frameRate:{ideal:15} } : { width:{ideal:720}, height:{ideal:1280}, frameRate:{ideal:30} };
     if (!way.mic) return await m.getUserMedia({ video });
-    // The mic is tuned for speech; ask for plain sound so the guitar isn't filtered out (the glasses may ignore this)
-    const audio = { echoCancellation:{ideal:false}, noiseSuppression:{ideal:false}, autoGainControl:{ideal:false} };
+    // The mic is tuned for speech: its noise filter treats a guitar as noise, and its echo filter removes anything that
+    // sounds like the video. Ask for both off; what the glasses really did is kept with the clip.
+    const audio = { echoCancellation:false, noiseSuppression:false, autoGainControl:false, voiceIsolation:false, channelCount:{ideal:2}, sampleRate:{ideal:48000} };
     try { return await m.getUserMedia({ video, audio }); }
     catch (e) { if (e.name==='NotAllowedError') throw e; return await m.getUserMedia({ video }); }   // mic missing or busy: film without sound
   }
+  // With the speech processing off a guitar comes in quietly, so turn it up, with a limiter so loud strums don't crackle
+  let ctx;
+  async function louder(s){
+    const mic = s.getAudioTracks()[0]; if (!mic) return s;
+    try {
+      ctx = new AudioContext(); await Promise.race([ctx.resume(), new Promise(ok => setTimeout(ok, 600))]);
+      if (ctx.state!=='running') throw 0;
+      const from = ctx.createMediaStreamSource(new MediaStream([mic])), low = ctx.createBiquadFilter(), gain = ctx.createGain(), lim = ctx.createDynamicsCompressor(), to = ctx.createMediaStreamDestination();
+      low.type = 'highpass'; low.frequency.value = 60; gain.gain.value = 5;
+      lim.threshold.value = -8; lim.knee.value = 4; lim.ratio.value = 20; lim.attack.value = .003; lim.release.value = .2;
+      from.connect(low).connect(gain).connect(lim).connect(to);
+      return new MediaStream([...s.getVideoTracks(), ...to.stream.getAudioTracks()]);
+    } catch { quietDown(); return s; }
+  }
+  const quietDown = () => { if (ctx) ctx.close().catch(() => {}); ctx = null; };
+  const heard = s => { const t = s.getAudioTracks()[0]; if (!t) return 'No sound recorded'; const g = t.getSettings(), on = [g.noiseSuppression && 'noise', g.echoCancellation && 'echo', g.autoGainControl && 'level'].filter(Boolean); return on.length ? 'Voice filter stayed on (' + on.join(', ') + ')' : 'Music sound'; };
   const release = s => s && s.getTracks().forEach(t => t.stop());
 
   async function start(title, n = 0){
@@ -57,7 +74,8 @@ const Rec = (() => {
     try {
       const way = WAYS[n]; s = await camera(way);
       if (document.hidden) throw new DOMException('', 'AbortError');
-      const c = clip = { id:Date.now(), title, type:'', parts:0, bytes:0, ms:0, sent:false };
+      const out = await louder(s); if (document.hidden) throw new DOMException('', 'AbortError');
+      const c = clip = { id:Date.now(), title, sound:heard(s), type:'', parts:0, bytes:0, ms:0, sent:false };
       await update(c);
       if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
       const lost = what => { if (stream===s) stop('', { what, way:n, sec:Math.round((Date.now()-c.id)/100)/10 }); };
@@ -79,7 +97,7 @@ const Rec = (() => {
         try {
           if (f.low) await s.getVideoTracks()[0].applyConstraints({ width:{ideal:480}, height:{ideal:640}, frameRate:{ideal:15} }).catch(() => {});
           if (stream!==s) return clearTimeout(quiet);
-          r = new MediaRecorder(f.silent ? new MediaStream(s.getVideoTracks()) : s, { ...(f.type && {mimeType:f.type}), ...(f.rate && {videoBitsPerSecond:f.rate, audioBitsPerSecond:128e3}) });
+          r = new MediaRecorder(f.silent ? new MediaStream(s.getVideoTracks()) : out, { ...(f.type && {mimeType:f.type}), ...(f.rate && {videoBitsPerSecond:f.rate, audioBitsPerSecond:192e3}) });
           r.onerror = e => fail((e.error && e.error.name) || 'error');
           r.ondataavailable = e => {
             if (!e.data.size || over) return;
@@ -97,9 +115,9 @@ const Rec = (() => {
       await film(0);
       if (stream!==s) throw new DOMException('', 'EncodingError');
       navigator.wakeLock && navigator.wakeLock.request('screen').then(l => { stream ? lock = l : l.release(); }).catch(() => {});
-      return { ok:true, text: s.getAudioTracks().length ? 'Recording' : 'Recording without sound' };
+      return { ok:true, text: 'Recording · ' + c.sound };
     } catch (e) {
-      release(s); stream = rec = null;
+      release(s); quietDown(); stream = rec = null;
       if (clip) remove(clip.id).catch(() => {});
       clip = null;
       return { ok:false, text: why(e) };
@@ -112,7 +130,7 @@ const Rec = (() => {
     if (lock) { lock.release().catch(() => {}); lock = null; }
     return stopping = (async () => {
       if (r && r.state!=='inactive') await new Promise(ok => { r.addEventListener('stop', ok, {once:true}); setTimeout(ok, 4000); try { r.stop(); } catch { ok(); } });
-      release(s); await tail;
+      release(s); quietDown(); await tail;
       if (!c.parts) await remove(c.id).catch(() => {});
       stopping = null; api.onstop(problem || (c.parts ? 'Clip saved' : 'Nothing was recorded'), lost);
       return c;

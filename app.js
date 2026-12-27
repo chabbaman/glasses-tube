@@ -20,13 +20,13 @@ else channels = parse(store.get('channels') || DEFAULTS);
 // #k=... is the private key shared with the save page, where recorded clips are sent
 const secret = (location.hash.match(/(?:^#|&)k=([\w-]{20,})/) || [])[1] || store.get('key') || '';
 if (secret) store.set('key', secret);
-channels.unshift({ name:'Clips', id:'clips' });
+channels.unshift({ name:'Clips', id:'clips' }, { name:'Search', id:'search' });
 // Signing in happens on Google's own page, in this browser. This page never sees the account; the player just uses it (Premium = no ads).
 channels.push({ name:'Sign in', id:'signin' });
 const SIGNIN = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=' + encodeURIComponent('https://www.youtube.com/signin?action_handle_signin=true&app=m&next=%2F');
 
 const MAX = 12, FRESH = 30*60*1000;
-let player, ready = false, chan = 1, videos = [], row = -1, chip = 1, watching = false, playing = -1, job = 0, loaded = false;
+let player, ready = false, chan = 2, videos = [], row = -1, chip = 2, typing = false, watching = false, playing = -1, job = 0, loaded = false;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const note = t => { $('note').textContent = t; };
 const clock = s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
@@ -34,15 +34,16 @@ const clock = s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0')
 function draw(){
   $('chips').replaceChildren(...channels.map((c,i) => {
     const b = document.createElement('button');
-    b.className = 'chip' + (i===chan?' on':'') + (row<0&&i===chip?' sel':'');
+    b.className = 'chip' + (i===chan?' on':'') + (row<0&&!typing&&i===chip?' sel':'');
     b.textContent = c.name; b.onclick = () => { row=-1; chip=i; choose(); };
     return b;
   }));
   $('list').classList.toggle('grid', channels[chan].id==='clips');
+  $('find').hidden = channels[chan].id!=='search';
   $('list').replaceChildren(...videos.map((v,i) => {
     const b = document.createElement('button'), im = new Image(), s = document.createElement('span');
     b.className = 'vid' + (i===row?' sel':'');
-    s.textContent = v.title;
+    s.textContent = v.label || v.title;
     if (v.clip) Gallery.tile(b, v.clip);
     else { im.src = `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`; im.alt = ''; b.append(im,s); }
     b.onclick = () => { row=i; choose(); };
@@ -106,7 +107,25 @@ async function sendClips(v){                // this clip first, then any others 
   sending = false;
   if (channels[chan].id==='clips' && !watching) { if (Gallery.on) note(say); else await loadClips(chan, say); Gallery.say(say, 8000); }
 }
+// Search: the box takes voice or typing from the glasses' own text entry
+const searching = () => channels[chan].id==='search';
+const HINT = 'Pinch the box, then speak or type a song';
+function results(){
+  const seen = channels.flatMap(c => { const o = store.get('v2:'+c.id); return o && o.v[0] && c.id==='UC'+Search.home ? o.v : []; });
+  videos = Search.find($('q').value, seen); row = -1; $('list').scrollTop = 0; draw();
+  note(!$('q').value.trim() ? HINT : videos.length ? 'Swipe down to the songs · pinch to play' : 'No song like that. Try fewer words.');
+}
+async function loadSearch(i){
+  const mine = ++job; chan = i; videos = []; row = -1; loaded = true; draw(); type(); note('Loading songs…');
+  try { await Search.load(secret); } catch (e) { if (mine===job) note(e.message || 'Couldn’t load the song list.'); return; }
+  if (mine===job) { results(); type(); }
+}
+function type(){ typing = true; row = -1; draw(); $('q').focus(); }
+function leave(down){ typing = false; $('q').blur(); row = down && videos.length ? 0 : -1; chip = chan; draw(); }
+$('q').addEventListener('input', () => { if (searching()) { results(); $('q').focus(); } });
+$('find').addEventListener('submit', e => { e.preventDefault(); if ($('q').value.trim() && videos.length) leave(true); });
 async function load(i){
+  if (channels[i].id==='search') return loadSearch(i);
   if (channels[i].id==='clips') { videos = []; return loadClips(i); }
   const mine = ++job, c = channels[i], key = 'v2:'+c.id, old = store.get(key);
   chan = i; videos = old ? old.v : []; loaded = false; draw();
@@ -146,74 +165,76 @@ function choose(){
   if (ready && videos[row]) open(row);
 }
 // Picture size: whole video, medium, filling the display (sides cut off), or guitar tabs
-const SIZES = ['Whole video','Medium','Full screen','Tabs'];
+const SIZES = ['Whole video','Medium','Full screen','Tabs only','Tabs, dark'];
 let size = 2;
 const isTab = () => playing>=0 && videos[playing] && /\bTABS?\b/i.test(videos[playing].title);
 const sizeKey = () => isTab() ? 'tabSize' : 'size';           // tab videos remember their own size
-function pickSize(){ const s = store.get(sizeKey()); size = [0,1,2,3].includes(s) ? s : (isTab() ? 3 : 2); }
-// Tabs run along the bottom of a 1280x720 picture and end at x=1100, where the chord box starts.
-// Keep every note: fit that full width, and stretch the height so the numbers are easier to read.
-const TAB_WIDTH = 1100, TAB_STRETCH = 1.7;
+function pickSize(){ const s = store.get(sizeKey()); size = SIZES[s] ? s : (isTab() ? 3 : 2); }
+// Tabs are a strip along the bottom of a 1280x720 picture: 480 down to 720, ending at x=1100 where the chord box starts.
+// Show only that strip. The whole width stays, because the notes being played move all the way across it.
+const TAB = { top:480, high:240, wide:1100 };
 function fit(){
-  const W = $('watch').clientWidth, H = $('watch').clientHeight, full = Math.max(1, H*16/9/W), f = $('frame').style;
-  document.body.classList.toggle('tabs', size===3);
+  const W = $('watch').clientWidth, H = $('watch').clientHeight, full = Math.max(1, H*16/9/W), f = $('frame').style, st = $('stage').style;
+  document.body.classList.toggle('tabs', size>=3); st.filter = '';
   if (size<3) { f.cssText = 'width:' + Math.round(W*[1, (1+full)/2, full][size]) + 'px'; return; }
-  const x = W/TAB_WIDTH, y = x*TAB_STRETCH;       // a full 1280-wide player also gets YouTube's sharper 720p picture
-  f.cssText = `width:1280px;left:0;top:${H-720*y}px;transform-origin:0 0;transform:scale(${x},${y})`;
+  const x = W/TAB.wide, high = H*.64, y = high/TAB.high, top = (H-high)*.62;
+  f.cssText = `width:1280px;left:0;top:0;transform-origin:0 0;clip-path:inset(${TAB.top}px ${1280-TAB.wide}px 0 0);transform:translateY(${top-TAB.top*y}px) scale(${x},${y})`;
+  if (size===4) st.filter = 'invert(1) hue-rotate(180deg)';   // light notes on black, which is see-through on the glasses
 }
 addEventListener('resize', fit);
 function peek(){                          // show the title and progress, then clear them away while playing
   const on = player.getPlayerState();
   $('info').classList.remove('hide');
   document.body.classList.toggle('paused', on===2);
-  if (on===2) $('help').replaceChildren(...['▶ Play', Rec.on ? '■ Stop recording' : '● Record' + (Rec.WAYS[way].label ? ' ('+Rec.WAYS[way].label+')' : '')].map((t,i) => {
+  if (on===2) $('help').replaceChildren(...(Rec.on ? ['▶ Play','■ Stop recording'] : ['▶ Play','● Record','● Record, video muted']).map((t,i) => {
     const b = document.createElement('span'); b.className = 'btn' + (i===btn?' sel':''); b.textContent = t; return b;
-  }), '↑ ↓ size');
+  }), document.body.classList.contains('tabs') ? '' : '↑ ↓ size');
   else $('help').textContent = 'Pinch: pause · ← → skip 10s · ↑ ↓ volume';
   clearTimeout(peek.t);
   peek.t = setTimeout(() => { if (player.getPlayerState()===1) $('info').classList.add('hide'); }, 2500);
 }
 function toggle(){ player.getPlayerState()===1 ? player.pauseVideo() : player.playVideo(); }
 let btn = 0;                              // which paused button is picked: play, or record
-let way = store.get('way2') || 0, muted = false;   // which way of filming worked last on these glasses
-if (!Rec.WAYS[way]) way = 0;
+let muted = false, nomic = store.get('nomic') || 0;      // nomic: this browser can't film with the mic during a video
 const unmute = () => { if (muted) { muted = false; player.unMute(); } };
-async function record(){
+async function record(quiet){
   if (Rec.starting) return;
   if (Rec.on) { await Rec.stop(); return; }
   clearTimeout(flash.t); $('state').textContent = 'Starting camera… Allow it if asked';
+  const way = nomic || (quiet ? 1 : 0);
   if (Rec.WAYS[way].mute && !player.isMuted()) { muted = true; player.mute(); }
   const r = await Rec.start(videos[playing].title, way);
   if (!r.ok) unmute();
   if (!watching) { Rec.stop(); return; }
-  btn = 0; tick(); peek(); flash(r.text, r.ok ? 2000 : 8000);
+  btn = 0; tick(); peek(); flash(r.text, r.ok ? 3000 : 8000);
   if (r.ok) player.playVideo();
 }
 Rec.onstop = (t, lost) => {
   btn = 0; tick(); unmute();
   if (lost) {
-    const last = way===Rec.WAYS.length-1, code = `${lost.what}, ${lost.sec}s, try ${lost.way+1}`;
-    if (lost.sec<15) { way = last ? 0 : way+1; store.set('way2', way); }
-    t = lost.sec>=15 ? `Glasses stopped the ${lost.what} (${code}). Clip saved.` : last ? `Glasses won’t film during a video (${code}).` : `Glasses stopped the ${lost.what} (${code}). Pinch to try another way.`;
-    if (/^recorder/.test(lost.what) && lost.sec<15) t = `Couldn’t make a video file (${code}).`;
-    if (watching) { btn = 1; player.pauseVideo(); peek(); flash(t, 60000); return; }
+    const code = `${lost.what}, ${lost.sec}s, way ${lost.way+1}`, early = lost.sec<15;
+    if (early && lost.way>0) { nomic = lost.way<Rec.WAYS.length-1 ? lost.way+1 : 0; store.set('nomic', nomic); }
+    t = !early ? `Glasses stopped the ${lost.what} (${code}). Clip saved.` : /^recorder/.test(lost.what) ? `Couldn’t make a video file (${code}).` : `Glasses stopped the ${lost.what} (${code}). Try again with the video muted.`;
+    if (watching) { btn = early ? 2 : 0; player.pauseVideo(); peek(); flash(t, 60000); return; }
   }
-  if (watching) { peek(); flash(t, 4000); } else if (channels[chan].id==='clips') loadClips(chan, t); else note(t + '. Find it under Clips.'); };
+  if (watching) { peek(); flash(t, 4000); } else if (channels[chan].id==='clips') loadClips(chan, t); else note(t + '. Find it under Clips.');
+};
 function tick(){ document.body.classList.toggle('rec', Rec.on); if (Rec.on) $('rec').textContent = clock(Rec.ms/1000); }
 function flash(t, ms = 1200){ $('state').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => { flash.t = 0; status(); }, ms); flash.until = Date.now()+ms; }
 let blocked = false;                     // YouTube refused this video, so keep saying so
 function status(){ if (blocked) { $('state').textContent = 'YouTube won’t play this one here. Go back and pick another.'; return; } $('state').textContent = ({'-1':'Ad playing, or pinch to start',1:'Playing',2:'Paused',3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
 
 function act(k){
+  if (typing) { if (k==='ArrowDown') leave(true); if (k==='ArrowUp') leave(false); return; }
   if (Gallery.on) return Gallery.key(k);
   if (watching) {
     if (!ready) return;
     const paused = player.getPlayerState()===2;
     if (Rec.starting) return;
-    if (k==='Enter') paused && btn===1 ? record() : toggle();
-    if (paused && (k==='ArrowLeft' || k==='ArrowRight')) btn = k==='ArrowRight' ? 1 : 0;
+    if (k==='Enter') paused && btn>0 ? record(btn===2) : toggle();
+    if (paused && (k==='ArrowLeft' || k==='ArrowRight')) btn = Math.max(0,Math.min(Rec.on ? 1 : 2, btn+(k==='ArrowRight'?1:-1)));
     else if (k==='ArrowLeft' || k==='ArrowRight') { const d = k==='ArrowLeft'?-10:10; player.seekTo(Math.max(0,player.getCurrentTime()+d),true); flash((d>0?'+':'−')+'10 seconds'); }
-    if (paused && (k==='ArrowUp' || k==='ArrowDown')) { size = Math.max(0,Math.min(3,size+(k==='ArrowUp'?1:-1))); store.set(sizeKey(),size); fit(); flash(SIZES[size]); }
+    if (paused && (k==='ArrowUp' || k==='ArrowDown')) { size = Math.max(0,Math.min(SIZES.length-1,size+(k==='ArrowUp'?1:-1))); store.set(sizeKey(),size); fit(); flash(SIZES[size]); }
     else if (muted && (k==='ArrowUp' || k==='ArrowDown')) flash('Muted while recording');
     else if (k==='ArrowUp' || k==='ArrowDown') { player.unMute(); const v = Math.max(0,Math.min(100,player.getVolume()+(k==='ArrowUp'?10:-10))); player.setVolume(v); flash('Volume '+v+'%'); }
     peek();
@@ -223,11 +244,12 @@ function act(k){
   if (row<0) {
     if (k==='ArrowRight') chip = Math.min(channels.length-1,chip+1);
     if (k==='ArrowLeft') chip = Math.max(0,chip-1);
+    if (k==='ArrowDown' && searching()) return type();
     if (k==='ArrowDown' && videos.length) row = 0;
   } else if (videos[row] && videos[row].clip) return Gallery.grid(k);
   else {
     if (k==='ArrowDown') row = Math.min(videos.length-1,row+1);
-    if (k==='ArrowUp') { row--; if (row<0) chip = chan; }
+    if (k==='ArrowUp') { row--; if (row<0) { if (searching()) return type(); chip = chan; } }
     if (k==='ArrowLeft' || k==='ArrowRight') { row = -1; chip = Math.max(0,Math.min(channels.length-1,chan+(k==='ArrowRight'?1:-1))); }
   }
   draw();
@@ -236,6 +258,7 @@ const KEYS = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter'];
 addEventListener('keydown', e => {
   if (e.key==='Escape' && (watching || Gallery.on)) return history.back();   // desktop stand-in for the back gesture
   if (!KEYS.includes(e.key)) return;
+  if (typing && !['ArrowUp','ArrowDown'].includes(e.key)) return;   // let the glasses open their own text entry
   e.preventDefault(); if (e.repeat && e.key==='Enter') return;
   act(e.key);
 }, true);
@@ -275,7 +298,7 @@ window.onYouTubeIframeAPIReady = () => {
     }
   });
 };
-Gallery.start(); draw(); load(1);
+Gallery.start(); draw(); load(2);
 (function youtube(){                       // keep trying: the glasses' connection can take a moment to come back
   const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api';
   s.onerror = () => { s.remove(); note('No internet on the glasses. Trying again…'); setTimeout(youtube, 3000); };

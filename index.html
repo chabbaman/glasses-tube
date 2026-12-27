@@ -25,6 +25,10 @@ body.watching #home{visibility:hidden}
 .vid span{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .sel{border-color:#35d6ff!important;box-shadow:0 0 0 2px #35d6ff}
 .vid.sel{background:#0b2a33}
+#stage{position:absolute;inset:0}
+#find{flex:none;padding:10px 4px 0}
+#q{width:100%;font:inherit;color:#fff;background:#111;border:4px solid #555;border-radius:18px;padding:12px 18px;outline:none}
+#q:focus{border-color:#35d6ff;background:#0b2a33}
 #note{color:#bbb;font-size:18px;padding-top:8px;flex:none;min-height:32px}
 #frame{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:100%;aspect-ratio:16/9;pointer-events:none;background:#000}
 #frame iframe{width:100%;height:100%;border:0;display:block}
@@ -68,9 +72,9 @@ body.viewing #view{display:block}
 </style>
 </head>
 <body>
-<main id="home"><div id="chips"></div><div id="list"></div><div id="note">Loading…</div></main>
+<main id="home"><div id="chips"></div><form id="find" hidden><input id="q" type="text" placeholder="Song or artist" autocomplete="off" autocapitalize="off" enterkeyhint="search" aria-label="Search songs"></form><div id="list"></div><div id="note">Loading…</div></main>
 <section id="watch">
-  <div id="frame"><div id="player"></div></div>
+  <div id="stage"><div id="frame"><div id="player"></div></div></div>
   <div id="rec">0:00</div>
   <div id="info"><div id="title"></div><div id="bar"><div id="fill"></div></div>
   <div id="row"><span id="state"></span><span id="time"></span></div>
@@ -83,6 +87,7 @@ body.viewing #view{display:block}
 </section>
 <script src="link.js"></script>
 <script src="record.js"></script>
+<script src="search.js"></script>
 <script src="gallery.js"></script>
 <script src="app.js"></script>
 </body>
