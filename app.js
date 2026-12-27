@@ -21,6 +21,9 @@ else channels = parse(store.get('channels') || DEFAULTS);
 const secret = (location.hash.match(/(?:^#|&)k=([\w-]{20,})/) || [])[1] || store.get('key') || '';
 if (secret) store.set('key', secret);
 channels.unshift({ name:'Clips', id:'clips' });
+// Signing in happens on Google's own page, in this browser. This page never sees the account; the player just uses it (Premium = no ads).
+channels.push({ name:'Sign in', id:'signin' });
+const SIGNIN = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=' + encodeURIComponent('https://www.youtube.com/signin?action_handle_signin=true&app=m&next=%2F');
 
 const MAX = 12, FRESH = 30*60*1000;
 let player, ready = false, chan = 1, videos = [], row = -1, chip = 1, watching = false, playing = -1, job = 0, loaded = false;
@@ -132,7 +135,12 @@ function close(){
 }
 addEventListener('popstate', () => { if (watching) close(); else Gallery.back(); });
 
+let asked = 0;
 function choose(){
+  if (row<0 && channels[chip].id==='signin') {
+    if (Date.now()-asked < 15000) { asked = 0; location.href = SIGNIN; return; }
+    asked = Date.now(); return note('Opens Google to sign in to YouTube. Pinch again to go. Then close and reopen this app.');
+  }
   if (row<0) { load(chip); return; }
   if (videos[row] && videos[row].clip) return Gallery.open(row);
   if (ready && videos[row]) open(row);
