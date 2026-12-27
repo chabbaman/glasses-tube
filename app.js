@@ -35,11 +35,12 @@ function draw(){
     b.textContent = c.name; b.onclick = () => { row=-1; chip=i; choose(); };
     return b;
   }));
+  $('list').classList.toggle('grid', channels[chan].id==='clips');
   $('list').replaceChildren(...videos.map((v,i) => {
     const b = document.createElement('button'), im = new Image(), s = document.createElement('span');
     b.className = 'vid' + (i===row?' sel':'');
     s.textContent = v.title;
-    if (v.clip) { b.classList.add('clip'); b.append(s); }
+    if (v.clip) Gallery.tile(b, v.clip);
     else { im.src = `https://i.ytimg.com/vi/${v.id}/mqdefault.jpg`; im.alt = ''; b.append(im,s); }
     b.onclick = () => { row=i; choose(); };
     return b;
@@ -79,31 +80,28 @@ async function videosFor(c, mine){
   for (let i=0; i<Math.min(ids.length,48) && got.length<MAX; i+=MAX) got.push(...(await Promise.all(ids.slice(i,i+MAX).map(details))).filter(Boolean));
   return got.slice(0,MAX);
 }
-// Recorded clips: pinch one to send it (and the rest) to the save page, pinch a sent one twice to delete it
-let sending = false, sure = 0;
-const clipName = c => `${c.sent ? '✓ Sent' : 'Not sent'} · ${clock(c.ms/1000)} · ${Math.max(1,Math.round(c.bytes/1e6))} MB ${/mp4/.test(c.type)?'MP4':'WebM'} · ${c.title}`;
+// Recorded clips are shown as a gallery (gallery.js)
+let sending = false;
 async function loadClips(i, say){
-  const mine = ++job; chan = i; loaded = false; sure = 0;
+  const mine = ++job; chan = i; loaded = false;
   const all = await Rec.list().catch(() => null);
   if (mine!==job) return;
-  videos = (all || []).map(c => ({ id:c.id, clip:c, title:clipName(c) }));
+  videos = (all || []).map(c => ({ id:c.id, clip:c, title:c.title }));
   if (row>=videos.length) row = videos.length-1;
   loaded = true; draw();
-  note(say || (!all ? 'This browser can’t store clips.' : !videos.length ? 'No clips yet. Pause a video, then choose Record.' : 'Open the save page, then pinch a clip to send it'));
+  note(say || (all ? Gallery.hint() : 'This browser can’t store clips.'));
+  Gallery.thumbs(videos, () => mine===job && !watching);
 }
-async function pickClip(v){
-  if (sending) return;
-  if (v.clip.sent) {
-    if (sure!==v.id) { sure = v.id; return note('Already sent. Pinch again to delete it from the glasses.'); }
-    await Rec.remove(v.id).catch(() => {}); return loadClips(chan, 'Deleted');
-  }
-  sending = true; let say = 'All clips sent. Check they’re saved before deleting them here.';
+async function sendClips(v){                // this clip first, then any others not sent yet
+  if (sending) return Gallery.say('Already sending');
+  sending = true; let say = 'Sent. Check it’s saved before deleting it here.';
   const here = () => channels[chan].id==='clips' && !watching && !document.hidden;
+  const tell = t => { if (here()) { note(t); Gallery.say(t, 20000); } };
   try {
-    for (const c of [v.clip, ...videos.map(x => x.clip).filter(c => c!==v.clip && !c.sent)]) await Rec.send(c, secret, t => { if (here()) note(t); }, here);
-  } catch (e) { say = e.message; }
+    for (const c of [v.clip, ...videos.map(x => x.clip).filter(c => c!==v.clip && !c.sent)]) await Rec.send(c, secret, tell, here);
+  } catch (e) { say = e.message.replace(/pinch/i, 'choose Send'); }
   sending = false;
-  if (channels[chan].id==='clips' && !watching) loadClips(chan, say);
+  if (channels[chan].id==='clips' && !watching) { if (Gallery.on) note(say); else await loadClips(chan, say); Gallery.say(say, 8000); }
 }
 async function load(i){
   if (channels[i].id==='clips') { videos = []; return loadClips(i); }
@@ -132,11 +130,11 @@ function close(){
   if (ready) player.stopVideo();
   row = playing; draw(); if (!loaded) load(chan);
 }
-addEventListener('popstate', () => { if (watching) close(); });
+addEventListener('popstate', () => { if (watching) close(); else Gallery.back(); });
 
 function choose(){
   if (row<0) { load(chip); return; }
-  if (videos[row] && videos[row].clip) return pickClip(videos[row]);
+  if (videos[row] && videos[row].clip) return Gallery.open(row);
   if (ready && videos[row]) open(row);
 }
 // Picture size: whole video, medium, filling the display (sides cut off), or guitar tabs
@@ -199,6 +197,7 @@ let blocked = false;                     // YouTube refused this video, so keep 
 function status(){ if (blocked) { $('state').textContent = 'YouTube won’t play this one here. Go back and pick another.'; return; } $('state').textContent = ({'-1':'Ad playing, or pinch to start',1:'Playing',2:'Paused',3:'Loading…',0:'Finished'})[player.getPlayerState()] || 'Pinch to play'; }
 
 function act(k){
+  if (Gallery.on) return Gallery.key(k);
   if (watching) {
     if (!ready) return;
     const paused = player.getPlayerState()===2;
@@ -217,7 +216,8 @@ function act(k){
     if (k==='ArrowRight') chip = Math.min(channels.length-1,chip+1);
     if (k==='ArrowLeft') chip = Math.max(0,chip-1);
     if (k==='ArrowDown' && videos.length) row = 0;
-  } else {
+  } else if (videos[row] && videos[row].clip) return Gallery.grid(k);
+  else {
     if (k==='ArrowDown') row = Math.min(videos.length-1,row+1);
     if (k==='ArrowUp') { row--; if (row<0) chip = chan; }
     if (k==='ArrowLeft' || k==='ArrowRight') { row = -1; chip = Math.max(0,Math.min(channels.length-1,chan+(k==='ArrowRight'?1:-1))); }
@@ -226,7 +226,7 @@ function act(k){
 }
 const KEYS = ['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Enter'];
 addEventListener('keydown', e => {
-  if (e.key==='Escape' && watching) return history.back();   // desktop stand-in for the back gesture
+  if (e.key==='Escape' && (watching || Gallery.on)) return history.back();   // desktop stand-in for the back gesture
   if (!KEYS.includes(e.key)) return;
   e.preventDefault(); if (e.repeat && e.key==='Enter') return;
   act(e.key);
@@ -267,7 +267,7 @@ window.onYouTubeIframeAPIReady = () => {
     }
   });
 };
-draw(); load(1);
+Gallery.start(); draw(); load(1);
 (function youtube(){                       // keep trying: the glasses' connection can take a moment to come back
   const s = document.createElement('script'); s.src = 'https://www.youtube.com/iframe_api';
   s.onerror = () => { s.remove(); note('No internet on the glasses. Trying again…'); setTimeout(youtube, 3000); };
@@ -276,6 +276,6 @@ draw(); load(1);
 })();
 if ('serviceWorker' in navigator) {
   const had = navigator.serviceWorker.controller;            // a new version just arrived: switch to it right away unless busy
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !watching && !Rec.on && !sending) location.reload(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !watching && !Rec.on && !sending && !Gallery.on) location.reload(); });
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
