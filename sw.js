@@ -1,5 +1,5 @@
 // Opens from a saved copy straight away, and refreshes that copy for next time.
-const PREFIX = 'glasses-tube-', CACHE = PREFIX + 'v6';
+const PREFIX = 'glasses-tube-', CACHE = PREFIX + 'v7';
 const at = p => new URL(p, self.registration.scope).href;
 const SHELL = ['./', 'app.js', 'link.js', 'record.js', 'peerjs.min.js'].map(at);
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))); });

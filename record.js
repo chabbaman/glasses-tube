@@ -28,10 +28,13 @@ const Rec = (() => {
     NotReadableError: 'Camera is busy. End any call or recording, then try again.'
   })[e && e.name] || 'Couldn’t start the camera' + (e && e.name ? ' (' + e.name + ')' : '') + '.';
 
-  async function camera(){
+  // The glasses may shut the camera or mic off once a video plays. Each failed try moves on to the next way of filming.
+  const WAYS = [{mic:true,mute:false}, {mic:true,mute:true,label:'video muted'}, {mic:false,mute:true,label:'no mic'}, {mic:false,mute:true,low:true,label:'no mic, small'}];
+  async function camera(way){
     const m = navigator.mediaDevices;
     if (!m || !m.getUserMedia || !window.MediaRecorder) throw new DOMException('', 'NotFoundError');
-    const video = { width:{ideal:720}, height:{ideal:1280}, frameRate:{ideal:30} };
+    const video = way.low ? { width:{ideal:480}, height:{ideal:640}, frameRate:{ideal:15} } : { width:{ideal:720}, height:{ideal:1280}, frameRate:{ideal:30} };
+    if (!way.mic) return await m.getUserMedia({ video });
     // The mic is tuned for speech; ask for plain sound so the guitar isn't filtered out (the glasses may ignore this)
     const audio = { echoCancellation:{ideal:false}, noiseSuppression:{ideal:false}, autoGainControl:{ideal:false} };
     try { return await m.getUserMedia({ video, audio }); }
@@ -39,12 +42,12 @@ const Rec = (() => {
   }
   const release = s => s && s.getTracks().forEach(t => t.stop());
 
-  async function start(title){
+  async function start(title, n = 0){
     if (starting || rec) return { ok:false, text:'Already recording' };
     starting = true; problem = '';
     let s;
     try {
-      s = await camera();
+      const way = WAYS[n]; s = await camera(way);
       if (document.hidden) throw new DOMException('', 'AbortError');
       const type = TYPES.find(t => MediaRecorder.isTypeSupported(t));
       const r = new MediaRecorder(s, { ...(type && {mimeType:type}), videoBitsPerSecond:5e6, audioBitsPerSecond:128e3 });
@@ -61,8 +64,10 @@ const Rec = (() => {
           Object.assign(c, next);
         }).catch(() => { c.full = true; stop('Storage is full, so recording stopped. Send and delete old clips.'); });
       };
-      r.onerror = () => stop('The camera stopped. The clip so far is saved.');
-      s.getTracks().forEach(t => t.addEventListener('ended', () => { if (stream===s) stop('The camera stopped. The clip so far is saved.'); }));
+      const lost = what => { if (stream===s) stop('', { what, way:n, sec:Math.round((Date.now()-c.id)/100)/10 }); };
+      r.onerror = e => lost('recorder ' + ((e.error && e.error.name) || 'error'));
+      s.getVideoTracks()[0].addEventListener('ended', () => lost('camera'));
+      s.getAudioTracks().forEach(t => t.addEventListener('ended', () => { if (n===0) lost('mic'); }));   // later ways keep filming without sound
       stream = s; rec = r; r.start(1000);
       navigator.wakeLock && navigator.wakeLock.request('screen').then(l => { rec ? lock = l : l.release(); }).catch(() => {});
       return { ok:true, text: s.getAudioTracks().length ? 'Recording' : 'Recording without sound' };
@@ -73,7 +78,7 @@ const Rec = (() => {
       return { ok:false, text: why(e) };
     } finally { starting = false; }
   }
-  function stop(reason = ''){
+  function stop(reason = '', lost = null){
     if (!rec) return stopping || Promise.resolve(null);
     const r = rec, s = stream, c = clip;
     rec = stream = clip = null; problem = reason;
@@ -82,7 +87,7 @@ const Rec = (() => {
       if (r.state!=='inactive') await new Promise(ok => { r.addEventListener('stop', ok, {once:true}); setTimeout(ok, 4000); try { r.stop(); } catch { ok(); } });
       release(s); await tail;
       if (!c.parts) await remove(c.id).catch(() => {});
-      stopping = null; api.onstop(problem || (c.parts ? 'Clip saved' : 'Nothing was recorded'));
+      stopping = null; api.onstop(problem || (c.parts ? 'Clip saved' : 'Nothing was recorded'), lost);
       return c;
     })();
   }
@@ -132,6 +137,6 @@ const Rec = (() => {
     try { await result; c.sent = true; await update(c); }
     finally { clearTimeout(timer); clearInterval(watch); peer.destroy(); }
   }
-  const api = { start, stop, list, remove, send, onstop(){}, get on(){ return !!rec; }, get starting(){ return starting; }, get ms(){ return clip ? Date.now()-clip.id : 0; } };
+  const api = { WAYS, start, stop, list, remove, send, onstop(){}, get on(){ return !!rec; }, get starting(){ return starting; }, get ms(){ return clip ? Date.now()-clip.id : 0; } };
   return api;
 })();

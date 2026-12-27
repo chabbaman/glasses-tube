@@ -128,7 +128,7 @@ function open(i){
   player.loadVideoById(videos[i].id);
 }
 function close(){
-  watching = false; document.body.classList.remove('watching'); Rec.stop();
+  watching = false; document.body.classList.remove('watching'); Rec.stop(); flash.until = 0;
   if (ready) player.stopVideo();
   row = playing; draw(); if (!loaded) load(chan);
 }
@@ -160,7 +160,7 @@ function peek(){                          // show the title and progress, then c
   const on = player.getPlayerState();
   $('info').classList.remove('hide');
   document.body.classList.toggle('paused', on===2);
-  if (on===2) $('help').replaceChildren(...['▶ Play', Rec.on ? '■ Stop recording' : '● Record'].map((t,i) => {
+  if (on===2) $('help').replaceChildren(...['▶ Play', Rec.on ? '■ Stop recording' : '● Record' + (Rec.WAYS[way].label ? ' ('+Rec.WAYS[way].label+')' : '')].map((t,i) => {
     const b = document.createElement('span'); b.className = 'btn' + (i===btn?' sel':''); b.textContent = t; return b;
   }), '↑ ↓ size');
   else $('help').textContent = 'Pinch: pause · ← → skip 10s · ↑ ↓ volume';
@@ -169,16 +169,29 @@ function peek(){                          // show the title and progress, then c
 }
 function toggle(){ player.getPlayerState()===1 ? player.pauseVideo() : player.playVideo(); }
 let btn = 0;                              // which paused button is picked: play, or record
+let way = store.get('way') || 0, muted = false;   // which way of filming worked last on these glasses
+if (!Rec.WAYS[way]) way = 0;
+const unmute = () => { if (muted) { muted = false; player.unMute(); } };
 async function record(){
   if (Rec.starting) return;
   if (Rec.on) { await Rec.stop(); return; }
   clearTimeout(flash.t); $('state').textContent = 'Starting camera… Allow it if asked';
-  const r = await Rec.start(videos[playing].title);
+  if (Rec.WAYS[way].mute && !player.isMuted()) { muted = true; player.mute(); }
+  const r = await Rec.start(videos[playing].title, way);
+  if (!r.ok) unmute();
   if (!watching) { Rec.stop(); return; }
   btn = 0; tick(); peek(); flash(r.text, r.ok ? 2000 : 8000);
   if (r.ok) player.playVideo();
 }
-Rec.onstop = t => { btn = 0; tick(); if (watching) { peek(); flash(t, 4000); } else if (channels[chan].id==='clips') loadClips(chan, t); else note(t + '. Find it under Clips.'); };
+Rec.onstop = (t, lost) => {
+  btn = 0; tick(); unmute();
+  if (lost) {
+    const last = way===Rec.WAYS.length-1, code = `${lost.what}, ${lost.sec}s, try ${lost.way+1}`;
+    if (lost.sec<15) { way = last ? 0 : way+1; store.set('way', way); }
+    t = lost.sec>=15 ? `Glasses stopped the ${lost.what} (${code}). Clip saved.` : last ? `Glasses won’t film during a video (${code}).` : `Glasses stopped the ${lost.what} (${code}). Pinch to try another way.`;
+    if (watching) { btn = 1; player.pauseVideo(); peek(); flash(t, 60000); return; }
+  }
+  if (watching) { peek(); flash(t, 4000); } else if (channels[chan].id==='clips') loadClips(chan, t); else note(t + '. Find it under Clips.'); };
 function tick(){ document.body.classList.toggle('rec', Rec.on); if (Rec.on) $('rec').textContent = clock(Rec.ms/1000); }
 function flash(t, ms = 1200){ $('state').textContent = t; clearTimeout(flash.t); flash.t = setTimeout(() => { flash.t = 0; status(); }, ms); flash.until = Date.now()+ms; }
 let blocked = false;                     // YouTube refused this video, so keep saying so
@@ -193,6 +206,7 @@ function act(k){
     if (paused && (k==='ArrowLeft' || k==='ArrowRight')) btn = k==='ArrowRight' ? 1 : 0;
     else if (k==='ArrowLeft' || k==='ArrowRight') { const d = k==='ArrowLeft'?-10:10; player.seekTo(Math.max(0,player.getCurrentTime()+d),true); flash((d>0?'+':'−')+'10 seconds'); }
     if (paused && (k==='ArrowUp' || k==='ArrowDown')) { size = Math.max(0,Math.min(3,size+(k==='ArrowUp'?1:-1))); store.set(sizeKey(),size); fit(); flash(SIZES[size]); }
+    else if (muted && (k==='ArrowUp' || k==='ArrowDown')) flash('Muted while recording');
     else if (k==='ArrowUp' || k==='ArrowDown') { player.unMute(); const v = Math.max(0,Math.min(100,player.getVolume()+(k==='ArrowUp'?10:-10))); player.setVolume(v); flash('Volume '+v+'%'); }
     peek();
     return;
@@ -247,7 +261,7 @@ window.onYouTubeIframeAPIReady = () => {
     playerVars:{ controls:0, disablekb:1, playsinline:1, rel:0, fs:0, origin:location.origin },
     events:{
       onReady(){ ready = true; player.getIframe().tabIndex = -1; },
-      onStateChange(e){ if (!watching) return; if (e.data===1) btn = 0; if (!(flash.until>Date.now()) && !Rec.starting) status(); peek(); if (e.data===0 && playing+1<videos.length) open(playing+1); },
+      onStateChange(e){ if (!watching) return; if (e.data===1) { btn = 0; if (!Rec.on) flash.until = 0; } if (!(flash.until>Date.now()) && !Rec.starting) status(); peek(); if (e.data===0 && playing+1<videos.length) open(playing+1); },
       onError(e){ if (!watching) return; blocked = true; $('info').classList.remove('hide'); clearTimeout(peek.t); status(); }
     }
   });
